@@ -15,7 +15,7 @@ helper/build.sh 1.0.0 dist                              # dist/Sesame Setup.exe
 ```
 
 ## Updates
-Sesame looks at the `updates` branch every three hours: `latest.json` (signed) and the program it names. The extension downloads, the
+Sesame looks at the `updates` branch every three hours, or ten minutes after a check that failed, and falls back to GitHub's API when the raw file server fails: `latest.json` (signed) and the program it names. The extension downloads, the
 helper checks the Ed25519 signature, size, hash and that the version is newer, then installs. Chrome reloads the extension at a quiet moment.
 
 ```

@@ -20,7 +20,7 @@ export async function until(fn, what = 'condition', ms = 8000) {
   }
 }
 
-export async function browser({ colorScheme = 'light', updates = 'http://127.0.0.1:9/', updateKey = '' } = {}) {
+export async function browser({ colorScheme = 'light', updates = 'http://127.0.0.1:9/', spare = 'http://127.0.0.1:9/', updateKey = '' } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'sesame-'));
   const host = join(dir, 'host'), home = join(dir, 'home'), hosts = join(dir, 'profile/NativeMessagingHosts');
   mkdirSync(hosts, { recursive: true });
@@ -28,7 +28,7 @@ export async function browser({ colorScheme = 'light', updates = 'http://127.0.0
   cpSync(join(ROOT, 'extension'), join(dir, 'ext'), { recursive: true });
   // Tests never ask the real update server.
   const update = join(dir, 'ext/lib/update.js');
-  writeFileSync(update, readFileSync(update, 'utf8').replace(/const SOURCE = '[^']+'/, `const SOURCE = '${updates}'`));
+  writeFileSync(update, readFileSync(update, 'utf8').replace(/const SOURCE = '[^']+'/, `const SOURCE = '${updates}'`).replace(/const SPARE = '[^']+'/, `const SPARE = '${spare}'`));
   if (!existsSync(join(ROOT, 'helper/embed/extension'))) mkdirSync(join(ROOT, 'helper/embed/extension'), { recursive: true });
   execFileSync('go', ['build', '-o', host, '.'], { cwd: join(ROOT, 'helper'), stdio: 'inherit' });
   writeFileSync(join(hosts, 'com.sesame.helper.json'), JSON.stringify({ name: 'com.sesame.helper', description: 'Sesame', path: host, type: 'stdio', allowed_origins: [`chrome-extension://${ID}/`] }));

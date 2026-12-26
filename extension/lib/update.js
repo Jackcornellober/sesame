@@ -3,7 +3,9 @@ import { ask } from './helper.js';
 import { db, note, save } from './state.js';
 
 const SOURCE = 'https://raw.githubusercontent.com/Jackcornellober/sesame/updates/';
-const EVERY = 3 * 3600000;
+// The same files by another road, for when the first one is having a bad moment.
+const SPARE = 'https://api.github.com/repos/Jackcornellober/sesame/contents/';
+const EVERY = 3 * 3600000, SOON = 10 * 60000; // after a check that worked, and after one that didn't
 const current = () => chrome.runtime.getManifest().version;
 
 function newer(a, b) {
@@ -13,18 +15,27 @@ function newer(a, b) {
 }
 
 /** Large files have to go to the helper as base64. */
-function base64(buffer) {
-  const bytes = new Uint8Array(buffer);
+function base64(bytes) {
   let s = '';
   for (let i = 0; i < bytes.length; i += 32768) s += String.fromCharCode(...bytes.subarray(i, i + 32768));
   return btoa(s);
 }
 
+/** Fetches a file, trying both addresses in turn. */
 async function get(name, ms) {
-  let r;
-  try { r = await fetch(SOURCE + name, { cache: 'no-store', credentials: 'omit', signal: AbortSignal.timeout(ms) }); } catch { throw new Error('Couldn’t reach the update server.'); }
-  if (!r.ok) throw new Error(`The update server answered ${r.status}.`);
-  return r;
+  const roads = [[SOURCE + name, {}], [`${SPARE}${name}?ref=updates`, { accept: 'application/vnd.github.raw+json' }]];
+  let error;
+  for (const wait of [0, 1500, 5000]) {
+    await new Promise((r) => setTimeout(r, wait));
+    for (const [url, headers] of roads) {
+      try {
+        const r = await fetch(url, { headers, cache: 'no-store', credentials: 'omit', signal: AbortSignal.timeout(ms) });
+        if (r.ok) return new Uint8Array(await r.arrayBuffer());
+        error ??= `The update server answered ${r.status}.`;
+      } catch { error ??= 'Couldn’t reach the update server.'; }
+    }
+  }
+  throw new Error(error);
 }
 
 let running = null;
@@ -37,19 +48,20 @@ async function look() {
   const u = db.update;
   u.checked = Date.now();
   try {
-    const release = await (await get('latest.json', 20000)).text();
+    const release = new TextDecoder().decode(await get('latest.json', 20000));
     const info = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(JSON.parse(release).payload), (c) => c.charCodeAt(0))));
     u.latest = info.version;
     u.error = '';
     if (newer(info.version, current()) && u.installed !== info.version) {
-      const data = base64(await (await get(info.file, 180000)).arrayBuffer());
+      const data = base64(await get(info.file, 120000));
       await ask('update', { release, data });
       u.installed = info.version;
       note('update', { name: `${info.version}${info.notes ? `: ${info.notes}` : ''}` }, '');
     }
-  } catch (e) { u.error = e.message; }
+    u.next = Date.now() + EVERY;
+  } catch (e) { u.error = e.message; u.next = Date.now() + SOON; }
   await save('update');
   return u;
 }
 
-export const dueForCheck = () => db.prefs.updates && Date.now() - db.update.checked > EVERY;
+export const dueForCheck = () => db.prefs.updates && Date.now() > (db.update.next ?? 0);

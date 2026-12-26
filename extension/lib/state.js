@@ -4,7 +4,7 @@ import { covers } from './sites.js';
 
 export const DEFAULTS = {
   prefs: { paused: false, returnTo: true, never: [], accent: 'cobalt', updates: true },
-  update: { checked: 0, latest: '', installed: '', error: '' },
+  update: { checked: 0, next: 0, latest: '', installed: '', error: '' },
   failed: {},   // itemId -> { origin: when } : passwords a site has refused
   siteInfo: {}, // origin -> { name, title, kind, path, seen }
   inside: {},   // host -> when a login of yours last worked there, until you sign out

@@ -1,0 +1,33 @@
+# Sesame
+
+Signs in to websites and devices the moment their login page appears, for you and for Claude in Chrome. A login is saved once, from a normal sign-in.
+
+- `extension/` the Chrome extension, no build step
+- `helper/` the Windows program that keeps the passwords (DPAPI) and installs everything
+- `docs/PROTOCOL.md` how they talk
+- `test/` browser tests against fake sites, including Yealink and Brother simulators
+
+```
+node --test test/*.test.mjs test/sites/*.test.mjs test/sites/devices/*.test.mjs   # needs Playwright, Chrome and Go
+(cd helper && go test ./...)
+node test/shots.mjs /tmp/shots                          # screenshots
+helper/build.sh 1.0.0 dist                              # dist/Sesame Setup.exe
+```
+
+## Updates
+Sesame looks at the `updates` branch every three hours: `latest.json` (signed) and the program it names. The extension downloads, the
+helper checks the Ed25519 signature, size, hash and that the version is newer, then installs. Chrome reloads the extension at a quiet moment.
+
+```
+./release.sh 1.2.0 "What changed, in one line" <signing key> <folder with the updates branch>
+```
+The signing key is not in this repository. Without it nobody, including someone with write access here, can ship an update.
+
+The extension's signing key is not needed: the id comes from `key` in the manifest and is also in `extension/EXTENSION_ID`.
+
+## Behaviour worth knowing
+- A password goes only to the exact address it was saved for (http may become https on the same host), and only from a frame on the same host as the tab.
+- After one refusal it stops, because phones and scanners lock after a few tries. A new password or a click on "Try again" resumes.
+- It acts only when the page calls itself a login. Otherwise it asks. Settings, sign-up and change-password pages are left alone.
+- The password is in the login box from the moment it is filled until the page moves on, 2.5 seconds at most.
+- Pages that need a click-through for an unknown certificate, CAPTCHAs, and codes sent to a phone still need a person.

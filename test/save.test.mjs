@@ -1,0 +1,109 @@
+import { after, before, beforeEach, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { browser, card, cardWith, sleep, until } from './harness.mjs';
+import { start, PASSWORD, ADMIN_PASSWORD, TOTP_SECRET } from './sites/index.mjs';
+import { start as startDevices } from './sites/devices/index.mjs';
+
+let b, s, d;
+before(async () => { [s, d, b] = await Promise.all([start(), startDevices(), browser()]); });
+after(async () => { await b?.close(); await s?.stop(); await d?.stop(); });
+beforeEach(async () => { b.context.setDefaultTimeout(8000); await b.clear(); { const p = await b.context.newPage(); p.setDefaultTimeout(8000); await p.goto(`${s.url.spa}/x`); await p.evaluate(() => localStorage.clear()); } await b.context.clearCookies(); for (const p of b.context.pages()) if (p !== b.own) await p.close(); });
+
+const welcome = (p, what = 'signed in') => until(() => p.evaluate(() => (document.querySelector('#welcome,#report')?.textContent ?? '')).catch(() => ''), what);
+const tries = (name) => s.state[name].attempts.length;
+async function typeLogin(p, user, pass) {
+  if (user !== null) await p.fill('#username', user);
+  await p.click('#password');
+  await p.keyboard.type(pass);
+  await sleep(90); // some pages switch the button on a moment later
+  await p.keyboard.press('Enter');
+}
+
+// ---- saving ----
+for (const name of ['plain', 'spa', 'steps', 'crosspost', 'shadow', 'divbutton']) {
+  test(`offers to save: ${name}`, async () => {
+    const p = await b.open(s.url[name]);
+    if (name === 'steps') { await p.fill('#username', 'jack'); await p.keyboard.press('Enter'); await p.waitForSelector('#password'); await typeLogin(p, null, PASSWORD); } else {
+      await p.waitForSelector('#username');
+      if (name === 'divbutton') { await p.fill('#username', 'jack'); await p.fill('#password', PASSWORD); await p.click('.btn'); } else await typeLogin(p, 'jack', PASSWORD);
+    }
+    const c = await cardWith(p, 'Save this login?');
+    await c.click('Save');
+    await cardWith(p, 'Saved.');
+    const [i] = await b.items();
+    assert.equal(i.username, 'jack');
+    assert.deepEqual(i.sites, [s.url[name]]);
+    await b.context.clearCookies();
+    if (name === 'spa') await p.evaluate(() => localStorage.clear());
+    await p.close();
+    await welcome(await b.open(s.url[name]), 'automatic sign-in afterwards');
+  });
+}
+test('a wrong password is not offered, a known one neither', async () => {
+  const p = await b.open(s.url.plain);
+  await p.waitForSelector('#username');
+  await typeLogin(p, 'jack', 'nope');
+  await sleep(1200);
+  assert.equal(await card(p), null);
+  await b.add({ sites: [s.url.tenant], auto: false });
+  const q = await b.open(s.url.tenant);
+  await cardWith(q, 'Sign in?');
+  await typeLogin(q, 'jack', PASSWORD);
+  await welcome(q);
+  await sleep(1000);
+  assert.equal(await card(q), null);
+});
+test('never ask here', async () => {
+  const p = await b.open(s.url.plain);
+  await p.waitForSelector('#username');
+  await typeLogin(p, 'jack', PASSWORD);
+  await (await cardWith(p, 'Save this login?')).click('Never');
+  await b.context.clearCookies();
+  await p.goto(s.url.plain);
+  await typeLogin(p, 'jack', PASSWORD);
+  await welcome(p);
+  await sleep(900);
+  assert.equal(await card(p), null);
+});
+test('changing a password offers an update', async () => {
+  const item = await b.add({ sites: [s.url.change] });
+  const p = await b.open(s.url.change);
+  await welcome(p);
+  await p.goto(`${s.url.change}/change`);
+  for (const [k, v] of [['#old', PASSWORD], ['#new', 'brand new 9'], ['#confirm', 'brand new 9']]) await p.fill(k, v);
+  await p.keyboard.press('Enter');
+  await (await cardWith(p, 'Update the password?')).click('Update');
+  await cardWith(p, 'Password updated');
+  assert.equal((await b.call('reveal', { itemId: item.id })).password, 'brand new 9');
+});
+test('a key fills the settings page, both boxes', async () => {
+  await b.add({ sites: [s.url.settings] });
+  await b.add({ type: 'key', name: 'Scanner service account', username: 'CORP\\svc-scan', password: 'smb secret 5', sites: [] });
+  const p = await b.open(s.url.settings);
+  await welcome(p);
+  await p.goto(`${s.url.settings}/settings`);
+  await p.click('#smbpass');
+  await (await cardWith(p, 'Fill with Sesame')).click('Scanner service');
+  await until(() => p.inputValue('#smbpass2'), 'second box');
+  await p.click('button[type=submit]');
+  await p.waitForSelector('#saved');
+  assert.equal(s.state.settings.smb.password, 'smb secret 5');
+});
+test('another device of the same kind can borrow a login', async () => {
+  await b.add({ name: 'Front desk', kind: 'yealink', sites: ['http://127.0.0.1:9'], username: 'admin', password: 'admin' });
+  const p = await b.open(d.urls.yealink);
+  await (await cardWith(p, 'Another Yealink')).click('Front desk');
+  await p.waitForSelector('#idLogout');
+  assert.equal((await b.items())[0].sites.length, 2);
+});
+test('sign-in box page for sites without a login form', async () => {
+  const fresh = await start(); // Chrome remembers the basic sign-in of the other one
+  const p = await b.open(fresh.url.basic + '/home');
+  await until(() => p.url().includes('/door/'), 'the Sesame sign-in page');
+  await p.fill('#username', 'jack');
+  await p.fill('#password', PASSWORD);
+  await p.click('#go');
+  await welcome(p);
+  await until(async () => (await b.items()).length === 1, 'saved');
+  await fresh.stop();
+});

@@ -1,0 +1,12 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Sign in · Sesame</title><link rel="icon" href="../icons/32.png"><link rel="stylesheet" href="../app/theme.css"><link rel="stylesheet" href="door.css"></head>
+<body><main><div id="gate" aria-hidden="true"></div>
+<form id="form" autocomplete="off"><h1 id="title">Sign in</h1><p id="where"></p><p id="why" class="bad" role="alert" hidden></p>
+<div id="picks"></div>
+<label>Username<input id="username" spellcheck="false" autocomplete="off"></label>
+<label>Password<input id="password" type="password" autocomplete="off"></label>
+<label class="check"><input id="keep" type="checkbox" checked><span>Save it, and open by itself from now on</span></label>
+<label id="namebox">Name<input id="name" spellcheck="false"></label>
+<button id="go" class="main">Open</button>
+<button id="plain" type="button" class="quiet">Use Chrome’s own box instead</button></form></main>
+<script type="module" src="door.js"></script></body></html>

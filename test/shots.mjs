@@ -1,0 +1,53 @@
+// Screenshots of every screen, light and dark: node test/shots.mjs <folder>
+import { mkdirSync } from 'node:fs';
+import { browser, ID, sleep, cardWith } from './harness.mjs';
+import { start } from './sites/index.mjs';
+import { start as startDevices } from './sites/devices/index.mjs';
+
+const out = process.argv[2] ?? '/tmp/shots';
+mkdirSync(out, { recursive: true });
+const s = await start(), d = await startDevices();
+await Promise.all(['light', 'dark'].map(async (colorScheme) => {
+  const b = await browser({ colorScheme });
+  const errors = [];
+  b.own.on('pageerror', (e) => errors.push(e.message));
+  const shot = (p, n) => p.screenshot({ path: `${out}/${n}-${colorScheme}.png` });
+  await sleep(1400);
+  await shot(b.own, 'welcome');
+  await b.add({ name: 'Front desk phone', kind: 'yealink', sites: [d.urls.yealink], username: 'admin', password: 'admin' });
+  await b.add({ name: 'Warehouse phones', kind: 'yealink', sites: Array.from({ length: 14 }, (_, i) => `http://10.1.20.${30 + i}`), username: 'admin' });
+  await b.add({ name: 'Accounting scanner', kind: 'brother', sites: [d.urls.brother], username: '', password: 'initpass' });
+  await b.add({ name: 'NAS', kind: 'synology', sites: ['https://nas.local:5001'], username: 'jack' });
+  await b.add({ name: 'Example portal', sites: ['https://portal.example.com'], username: 'jack@example.com' });
+  await b.add({ type: 'key', name: 'Scanner service account', username: 'CORP\\svc-scan', sites: [] });
+  const p = await b.open(d.urls.yealink);
+  await cardWith(p, 'You’re in');
+  await sleep(500);
+  await shot(p, 'signed-in');
+  for (const v of ['logins', 'keys', 'activity', 'move', 'settings']) { await b.own.goto(`chrome-extension://${ID}/app/index.html#${v}`); await b.own.reload(); await sleep(500); await shot(b.own, v); }
+  await b.own.goto(`chrome-extension://${ID}/app/index.html#logins`);
+  await b.own.click('text=Warehouse phones');
+  await sleep(450);
+  await shot(b.own, 'edit');
+  const pop = await b.context.newPage();
+  await pop.setViewportSize({ width: 372, height: 560 });
+  await pop.goto(`chrome-extension://${ID}/popup/index.html`);
+  await sleep(1300);
+  await shot(pop, 'popup');
+  const q = await b.open(`${s.url.plain}/login`);
+  await q.fill('#username', 'jack');
+  await q.click('#password');
+  await q.keyboard.type('correct horse 1');
+  await q.keyboard.press('Enter');
+  await cardWith(q, 'Save this login?');
+  await sleep(500);
+  await shot(q, 'save');
+  const door = await b.open(`${s.url.basic}/home`);
+  await door.waitForSelector('#go');
+  await sleep(500);
+  await shot(door, 'door');
+  console.log(colorScheme, 'errors:', errors);
+  await b.close();
+}));
+await s.stop();
+await d.stop();

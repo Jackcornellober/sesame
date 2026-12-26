@@ -1,0 +1,8 @@
+body{min-height:100vh;display:grid;place-items:center;padding:24px;background:linear-gradient(var(--wash),var(--bg) 60%)}
+main{display:grid;grid-template-columns:minmax(180px,300px) minmax(280px,360px);gap:clamp(32px,7vw,96px);align-items:center}
+#gate .doors{filter:drop-shadow(0 24px 40px rgb(0 0 0/.18))}
+form{display:grid;gap:11px}h1+p{color:var(--dim);margin-top:-8px;overflow-wrap:anywhere}
+#picks{display:grid;gap:8px}#picks:empty{display:none}
+.pick{display:flex;justify-content:space-between;align-items:center;text-align:left}.pick span{font-weight:600}.pick small{display:block;font-weight:400}.pick b{color:var(--door)}
+.main{padding:13px}
+@media(max-width:700px){main{grid-template-columns:1fr}#gate{width:110px}}

@@ -69,6 +69,16 @@ test('a signed one installs, by the second address, waits while a Sesame page is
   assert.equal(now.items.length, 1);
   assert.equal(now.log[0].what, 'update');
 });
+test('a refusal that was really a logout is forgotten, a true one is kept', async () => {
+  const page = b.context.pages().find((p) => p.url().startsWith(`chrome-extension://${ID}/app/`));
+  const at = Date.now() - 60000;
+  await page.evaluate((t) => chrome.storage.local.set({ forgiven: false, failed: { a: { 'https://10.0.0.1': t }, b: { 'https://10.0.0.2': t } }, log: [{ at: t - 9000, what: 'in', item: 'a', site: 'https://10.0.0.1', name: '' }] }), at);
+  const manifest = JSON.parse(readFileSync(join(b.ext, 'manifest.json'), 'utf8'));
+  writeFileSync(join(b.ext, 'manifest.json'), JSON.stringify({ ...manifest, version: '9.1.5' }));
+  await page.reload().catch(() => {});
+  const all = await until(async () => { for (const p of b.context.pages()) { const r = await p.evaluate(() => chrome.runtime.sendMessage({ type: 'all' })).catch(() => null); if (r?.version === '9.1.5') return r; } return null; }, 'the restart', 10000);
+  assert.deepEqual(all.failed, { a: {}, b: { 'https://10.0.0.2': at } });
+});
 test('a page opened while an older version still runs switches over, and the settings draw', async () => {
   const page = b.context.pages().find((p) => p.url().startsWith(`chrome-extension://${ID}/app/`));
   // Setup run by hand: new files in the folder, the old worker still going.

@@ -17,6 +17,25 @@ async function show(tabId, view, frameId = 0) {
   await toFrame(tabId, frameId, { type: 'ui', view });
 }
 
+// ---- what the page is loading -------------------------------------------------------------------------------
+
+const ANY = { urls: ['http://*/*', 'https://*/*'] };
+chrome.webRequest.onBeforeRequest.addListener((d) => {
+  if (d.tabId < 0) return;
+  const t = tab(d.tabId);
+  t.asked = Date.now();
+  if (d.type === 'xmlhttprequest') { (t.loading ??= new Set()).add(d.requestId); t.net = Date.now(); }
+}, ANY);
+const loaded = (d) => { const t = tabs.get(d.tabId); if (t?.loading?.delete(d.requestId)) t.net = Date.now(); };
+chrome.webRequest.onCompleted.addListener(loaded, { ...ANY, types: ['xmlhttprequest'] });
+chrome.webRequest.onErrorOccurred.addListener(loaded, { ...ANY, types: ['xmlhttprequest'] });
+
+/** Waits until the page has what it asked for. Some login pages first fetch a key to encrypt the password with. */
+async function settled(t, ms = 4000) {
+  const end = Date.now() + ms;
+  while (t.net && Date.now() < end && (t.loading.size || Date.now() - t.net < 300)) await new Promise((r) => setTimeout(r, 50));
+}
+
 /** Leaving a login of yours keeps you out. Leaving a guest session, or a logout on the way to the login page, doesn't. */
 function signedOut(t, host, plainly) {
   if (plainly) t.wantsIn = null;
@@ -27,6 +46,17 @@ function signedOut(t, host, plainly) {
   t.out = { host, at: Date.now() };
   t.attempt = t.last = null;
   t.signedIn = '';
+}
+
+/**
+ * The login worked and went away, then you clicked something and it is back: that click was a logout, whatever the
+ * button looked like. Without a click in between it is the site changing its mind, as after a wrong password.
+ */
+function cameBack(a, t, m, origin) {
+  if (!a?.done || m.refused || a.origin !== origin || a.step === 'role' || !(t.touched > a.done)) return false;
+  // A page with a logout button that wasn't pressed, now asking again on the way to another page: the session ran out.
+  if (a.sawIn && m.born > a.at && wantedPage(t, origin, 0)) return false;
+  return Date.now() - a.done < RECENT || (m.born <= a.at && Date.now() - t.touched < 10000);
 }
 
 // ---- a page asks for a login --------------------------------------------------------------------------------
@@ -45,6 +75,9 @@ async function onLogin(m, sender) {
   if (frameId && hostOf(originOf(sender.tab.url)) !== hostOf(origin)) return;
   await refresh();
   if (vault.error) return;
+  // The page was replaced before anything was filled in: start over on the new one.
+  if (t.attempt && !t.attempt.sent && m.born > t.attempt.at) t.attempt = null;
+  if (cameBack(t.attempt, t, m, origin)) signedOut(t, new URL(origin).hostname);
   const { attempt: a } = t;
   const mine = a && a.origin === origin && a.step === m.step && Date.now() - a.at < RECENT && (!a.done || m.refused || Date.now() - a.done < (a.sawIn ? 1500 : RECENT));
   const leaving = t.out && t.out.host === new URL(origin).hostname && Date.now() - t.out.at < RECENT;
@@ -57,12 +90,27 @@ async function onLogin(m, sender) {
   // Picking Administrator can't be refused. Seeing the choice again means someone pressed Cancel, so leave it.
   if (mine && m.step === 'role' && !leaving) { t.attempt = null; return show(tabId, { is: 'none' }, frameId); }
   if (mine && !leaving && (m.refused || m.born > a.at || a.done)) {
+    if (!m.refused) {
+      // App pages can show their login for a moment before they notice that you are in.
+      if (a.judging) return;
+      a.judging = true;
+      await settled(t);
+      const s = await toFrame(tabId, frameId, { type: 'state' }, sender.documentId);
+      a.judging = false;
+      if (t.attempt !== a || s?.step !== m.step) return;
+    }
+    const silent = m.stuck && (t.asked ?? 0) < a.at;
     const item = list.find((i) => i.id === a.itemId);
     t.attempt = null;
+    // The page sent nothing at all, so nobody has turned the password down.
+    if (item && silent) {
+      note('stuck', item, origin);
+      return offer({ ...base, list, reason: 'stuck', item });
+    }
     if (item) {
       setFailed(item.id, origin);
       note('refused', item, origin);
-      return offer({ ...base, list, reason: m.step === 'code' ? 'code' : 'refused', item });
+      return offer({ ...base, list, reason: m.step === 'code' ? 'code' : m.stuck ? 'unsure' : 'refused', item });
     }
   }
   if (m.step === 'role' && !leaving && a?.origin === origin) {
@@ -102,7 +150,7 @@ async function onLogin(m, sender) {
   if (named && !item) return;
   if (!item) return offer({ ...base, list: able, reason: 'several' });
   if (m.step === 'role' && !forced && item.username && !/admin/i.test(item.username)) return;
-  if (hasFailed(item.id, origin)) return offer({ ...base, list: able, reason: 'refused', item });
+  if (hasFailed(item.id, origin)) return offer({ ...base, list: able, reason: 'before', item });
   // The password page right after a username page needs no further proof that it is a login.
   const following = last && /^(username|role)$/.test(a?.step) && a.origin === origin;
   if (!forced && (!item.auto || !(m.sure || following))) return offer({ ...base, list: able, reason: 'ask' });
@@ -112,7 +160,7 @@ async function onLogin(m, sender) {
   t.rounds.push(Date.now());
   const other = () => [...tabs.values()].some((x) => x !== t && x.attempt && !x.attempt.done && x.attempt.itemId === item.id && x.attempt.origin === origin && Date.now() - x.attempt.at < RECENT);
   while (other()) await new Promise((r) => setTimeout(r, 100));
-  if (hasFailed(item.id, origin)) return offer({ ...base, list: able, reason: 'refused', item });
+  if (hasFailed(item.id, origin)) return offer({ ...base, list: able, reason: 'before', item });
   await enter({ ...base, item });
 }
 
@@ -126,6 +174,8 @@ async function enter({ doc, tabId, frameId, origin, step, item, title, kind, any
   const { attempt } = t;
   learn(origin, { title, kind, name: item.sites.length === 1 ? item.name : '' });
   show(tabId, { is: 'working', name: nameFor(item, origin) }, frameId);
+  await settled(t);
+  if (t.attempt !== attempt) return undefined;
   let secret;
   try {
     if (step === 'code') {
@@ -139,6 +189,8 @@ async function enter({ doc, tabId, frameId, origin, step, item, title, kind, any
     t.attempt = null;
     return show(tabId, { is: 'note', title: 'Couldn’t sign in', text: e.message }, frameId);
   }
+  attempt.at = Date.now();
+  attempt.sent = true;
   const r = await toFrame(tabId, frameId, { type: 'fill', step, username: secret.username, password: secret.password, code: secret.code, formTo: item.formTo, anywhere }, doc);
   // No answer usually means the page moved on because the sign-in was sent.
   if (r?.error && t.attempt === attempt) {
@@ -350,6 +402,8 @@ chrome.webNavigation.onCommitted.addListener((d) => {
     t.sent = d.transitionType === 'link' && t.signedIn && t.signedIn === originOf(t.here) && t.here !== d.url ? { from: t.here, at: Date.now() } : null;
   }
   t.here = d.url;
+  t.net = 0;
+  t.loading?.clear();
   if (t.declined && originOf(d.url) !== t.declined) t.declined = '';
   if (/\/(log|sign)-?(out|off)\b/i.test(d.url)) signedOut(t, new URL(d.url).hostname);
 });
@@ -460,6 +514,7 @@ const fromPage = {
   typed_user: (m, s) => { tab(s.tab.id).typedUser = { username: m.username, origin: originOf(s.url), at: Date.now() }; },
   signed_out: (m, s) => signedOut(tab(s.tab.id), new URL(s.url).hostname, m.plainly),
   wants_in: (m, s) => { const t = tab(s.tab.id); t.wantsIn = { host: new URL(s.url).hostname, at: Date.now() }; t.out = null; },
+  touched: (m, s) => { tab(s.tab.id).touched = Date.now(); },
   press: (m, s) => chrome.scripting.executeScript({
     target: { tabId: s.tab.id, frameIds: [s.frameId] }, world: 'MAIN',
     func: () => { const e = document.querySelector('[data-sesame-press]'); e?.removeAttribute('data-sesame-press'); e?.click(); },

@@ -78,6 +78,9 @@ globalThis.sesameUI ??= (() => {
 
   const WORDS = {
     refused: (v) => ['That login didn’t work', `${v.name} turned it down, so Sesame stopped before it locks you out.`],
+    before: (v) => ['Last time didn’t work', `Sesame won’t keep trying at ${v.name}, so it can’t lock you out. Is the saved password right?`],
+    unsure: (v) => ['Still at the login page', `${v.name} didn’t let you in and didn’t say why. Sesame stopped before it locks you out.`],
+    stuck: (v) => ['Nothing happened', `Sesame filled in the login, but ${v.name} never sent it.`],
     loop: (v) => ['Going round in circles', `${v.name} keeps asking again after signing in. Are cookies blocked there?`],
     code: (v) => ['That code didn’t work', `${v.name} turned down the sign-in code. Check the setup key and this PC’s clock.`],
     signed_out: (v) => ['You signed out', `Go back in to ${v.name}?`],
@@ -97,7 +100,7 @@ globalThis.sesameUI ??= (() => {
       const r = await send({ type: 'answer', token: v.token, ...m });
       if (r?.error) { err.textContent = r.error; err.hidden = false; }
     };
-    const verb = v.reason === 'refused' || v.reason === 'code' ? 'Try again' : 'Sign in';
+    const verb = /^(refused|before|unsure|stuck|code)$/.test(v.reason) ? 'Try again' : 'Sign in';
     const x = el('button', { className: 'x', type: 'button', textContent: '×', onclick: (e) => answer(e, { action: 'close' }) });
     x.setAttribute('aria-label', 'Close');
     const card = el('div', { className: 'card' }, x, el('div', { className: 'head' }, mark(''), el('div', {}, el('b', { textContent: title }), el('p', { textContent: text }))),

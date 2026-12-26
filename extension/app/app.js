@@ -175,7 +175,7 @@ function welcome() {
 
 // ---- activity ----------------------------------------------------------------------------------------------
 
-const DID = { in: 'Signed in', refused: 'Password refused', saved: 'Saved', updated: 'Password updated', edited: 'Edited', key: 'Key filled in', update: 'Updated' };
+const DID = { in: 'Signed in', refused: 'Didn’t get in', stuck: 'Page didn’t respond', saved: 'Saved', updated: 'Password updated', edited: 'Edited', key: 'Key filled in', update: 'Updated' };
 function activity() {
   const mins = Math.round((data.total * 12) / 60);
   main.replaceChildren(head('Activity', data.log.length ? el('button', { textContent: 'Clear', onclick: async () => { await run('forget_log'); await load(); activity(); } }) : ''),

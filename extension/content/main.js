@@ -63,7 +63,7 @@
       filledAt = Date.now();
       const mine = filledAt, step = m.step;
       // Still the same form a good while later, without a word: count it as not working.
-      setTimeout(() => { if (alive() && !leaving && filledAt === mine && page.look().step === step) { filledAt = 0; send({ type: 'login', step, sure: true, refused: true, title: document.title, kind: '', born }); } }, 12000);
+      setTimeout(() => { if (alive() && !leaving && filledAt === mine && page.look().step === step) { filledAt = 0; send({ type: 'login', step, sure: true, refused: true, stuck: true, title: document.title, kind: '', born }); } }, 12000);
     }
     soon(300);
     return r;
@@ -79,6 +79,8 @@
 
   // ---- noticing a login you type yourself ---------------------------------------------------------------
   // Only real key presses and clicks count, never events a page makes up, nor our own.
+  let touchedAt = 0;
+  const touch = () => { if (Date.now() - touchedAt > 500) { touchedAt = Date.now(); send({ type: 'touched' }); } };
   let gesture = 0, sentKey = '', keyed = '';
   function capture(from) {
     const near = from?.closest?.('form') ?? from?.form ?? null;
@@ -121,6 +123,7 @@
     if (!e.isTrusted) return;
     gesture = Date.now();
     const t = e.composedPath()[0];
+    if (e.key === 'Enter' && t instanceof Element && !t.closest('sesame-ui')) touch();
     if (e.key === 'Enter' && t instanceof HTMLInputElement) capture(t);
   }, true);
   addEventListener('click', (e) => {
@@ -128,8 +131,14 @@
     gesture = Date.now();
     const t = e.composedPath()[0];
     if (!(t instanceof Element) || t.closest('sesame-ui')) return;
+    touch();
     const b = t.closest('button,input[type=submit],input[type=button],input[type=image],a,[role=button],[onclick],[class*=btn i],[class*=button i]');
-    if (!b) return;
+    if (!b) {
+      // Menus are often plain list items.
+      const text = page.clean(t.textContent);
+      if (text.length < 20 && page.LOGOUT.test(text)) send({ type: 'signed_out', plainly: true });
+      return;
+    }
     const says = page.caption(b).slice(0, 60);
     if (page.LOGOUT.test(says)) return void send({ type: 'signed_out', plainly: true });
     // "To Login Screen" is the way in, even where the device calls it a logout behind the scenes.

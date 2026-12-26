@@ -168,13 +168,18 @@ test('Konica Minolta: a login for someone else leaves the choice alone', async (
 });
 
 /** Yealink T73W: an app page that marks its login box autocomplete="new-password". Inputs and button as on the real phone. */
-function yealinkApp(pass = 'phone pw 1') {
+function yealinkApp(pass = 'phone pw 1', { keyAfter = 0, reloads = false, dead = false, exit = 'Logout' } = {}) {
   const st = { logins: [], inside: false };
+  const later = (ms, x) => new Promise((done) => setTimeout(done, ms, x));
   const box = (id, type, label) => `<div class="ivu-input-wrapper"><input id="${id}" type="${type}" autocomplete="${type === 'password' ? 'new-password' : 'off'}" spellcheck="false" placeholder="${label}" maxlength="99" class="ivu-input"></div>`;
   st.handle = (path, m, f) => {
     if (path === '/api/auth/login') { st.logins.push(f); st.inside = f.username === 'admin' && f.pwd === pass; return st.inside ? 'ok' : 'no'; }
-    if (path === '/api/state') return st.inside ? 'in' : 'out';
+    if (path === '/api/logout') { st.inside = false; return 'bye'; }
+    if (path === '/api/common/info') return later(keyAfter, 'key');
+    if (path === '/api/state') return reloads ? later(700, st.inside ? 'in' : 'out') : st.inside ? 'in' : 'out';
     return page('Yealink T73W Phone', `<div id="app"></div><script>
+let key = '';
+fetch('/api/common/info').then((r) => r.text()).then(() => { key = 'key'; });
 const app = document.querySelector('#app'), $ = (s) => document.querySelector(s);
 function login() {
   const model = { u: '', p: '' };
@@ -183,15 +188,17 @@ function login() {
   $('#idPassword').oninput = (e) => { model.p = e.target.value; };
   $('#eye').onclick = () => { const i = $('#idPassword'); i.type = i.type === 'text' ? 'password' : 'text'; };
   const go = async () => {
-    const r = await (await fetch('/api/auth/login', { method: 'POST', body: new URLSearchParams({ username: model.u, pwd: model.p }) })).text();
-    if (r.includes('ok')) { location.hash = '#/status'; home(); } else { $('#toast').textContent = 'Incorrect username or password'; setTimeout(() => { $('#toast').textContent = ''; }, 1500); }
+    if (${dead}) return;
+    const r = await (await fetch('/api/auth/login', { method: 'POST', body: new URLSearchParams({ username: model.u, pwd: key ? model.p : 'encrypted with nothing' }) })).text();
+    if (r.includes('ok')) { location.hash = '#/status'; if (${reloads}) location.reload(); else home(); } else { $('#toast').textContent = 'Incorrect username or password'; setTimeout(() => { $('#toast').textContent = ''; }, 1500); }
   };
   $('#idLogin').onclick = go;
   app.onkeydown = (e) => { if (e.key === 'Enter') go(); };
 }
-function home() { app.onkeydown = null; app.innerHTML = '<h2 id="status">Status</h2><p>Firmware</p><a id="sec">Security</a>'; $('#sec').onclick = security; }
+function home() { app.onkeydown = null; app.innerHTML = '<h2 id="status">Status</h2><p>Firmware</p><a id="sec">Security</a><ul><li id="out">${exit}</li></ul>'; $('#out').onclick = async () => { await fetch('/api/logout'); location.hash = '#/login'; if (${reloads}) location.reload(); else login(); }; $('#sec').onclick = security; }
 function security() { app.innerHTML = ${JSON.stringify(`<h2>Password</h2><form autocomplete="off" class="ivu-form">${box('add', 'password', 'New Password')}<button type="button" class="ivu-btn">Confirm</button></form>`)}; }
-fetch('/api/state').then((r) => r.text()).then((x) => (x.includes('in') ? home() : login()));
+if (${reloads}) login();
+fetch('/api/state').then((r) => r.text()).then((x) => (x.includes('in') ? home() : ${reloads} || login()));
 </script>`);
   };
   return st;
@@ -234,3 +241,41 @@ test('Yealink app page: a wrong password is neither saved nor tried twice', asyn
   await sleep(2500);
   assert.equal(y.logins.length, 2);
 });
+for (const [what, options] of [['fetches its encryption key first', { keyAfter: 1200 }], ['reloads after the login and flashes the form', { reloads: true }]]) {
+  test(`an app page that ${what} is signed in to at the first try`, async () => {
+    const y = yealinkApp(undefined, options), s = await site(y.handle);
+    await b.add({ sites: [s.url], username: 'admin', password: 'phone pw 1' });
+    const p = await b.open(s.url);
+    await p.waitForSelector('#status', { timeout: 8000 });
+    await cardWith(p, 'You’re in');
+    assert.equal(y.logins.length, 1);
+    assert.deepEqual((await b.call('all')).failed, {});
+  });
+}
+test('a login the page never sends is not called refused', async () => {
+  const y = yealinkApp(undefined, { dead: true }), s = await site(y.handle);
+  const i = await b.add({ sites: [s.url], username: 'admin', password: 'phone pw 1' });
+  const p = await b.open(s.url);
+  await until(async () => (await card(p))?.text.includes('Nothing happened'), 'the card', 16000);
+  assert.equal((await b.call('all')).failed[i.id], undefined);
+  assert.equal(y.logins.length, 0);
+});
+for (const [what, options] of [['a menu item', {}], ['an icon without words', { exit: '<svg width="20" height="20"><rect width="20" height="20"/></svg>' }], ['an icon, then a page load', { reloads: true, exit: '<svg width="20" height="20"><rect width="20" height="20"/></svg>' }]]) {
+  test(`logging out of an app page by ${what} is a logout, not a refused login`, async () => {
+    const y = yealinkApp(undefined, options), s = await site(y.handle);
+    await b.add({ sites: [s.url], username: 'admin', password: 'phone pw 1' });
+    const p = await b.open(s.url);
+    await p.waitForSelector('#status', { timeout: 8000 });
+    await cardWith(p, 'You’re in');
+    await p.click('#out');
+    await cardWith(p, 'You signed out');
+    await sleep(1500);
+    assert.deepEqual((await b.call('all')).failed, {});
+    assert.equal(y.logins.length, 1);
+    await p.close();
+    // The next visit signs in as if nothing happened.
+    const q = await b.open(s.url);
+    await q.waitForSelector('#status', { timeout: 8000 });
+    assert.equal(y.logins.length, 2);
+  });
+}

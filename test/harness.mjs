@@ -28,7 +28,7 @@ export async function browser({ colorScheme = 'light', updates = 'http://127.0.0
   cpSync(join(ROOT, 'extension'), join(dir, 'ext'), { recursive: true });
   // Tests never ask the real update server.
   const update = join(dir, 'ext/lib/update.js');
-  writeFileSync(update, readFileSync(update, 'utf8').replace(/const SOURCE = '[^']+'/, `const SOURCE = '${updates}'`).replace(/const SPARE = '[^']+'/, `const SPARE = '${spare}'`));
+  writeFileSync(update, readFileSync(update, 'utf8').replace(/const API = '[^']+'/, `const API = '${updates}'`).replace(/const RAW = '[^']+'/, `const RAW = '${spare}'`));
   if (!existsSync(join(ROOT, 'helper/embed/extension'))) mkdirSync(join(ROOT, 'helper/embed/extension'), { recursive: true });
   execFileSync('go', ['build', '-o', host, '.'], { cwd: join(ROOT, 'helper'), stdio: 'inherit' });
   writeFileSync(join(hosts, 'com.sesame.helper.json'), JSON.stringify({ name: 'com.sesame.helper', description: 'Sesame', path: host, type: 'stdio', allowed_origins: [`chrome-extension://${ID}/`] }));

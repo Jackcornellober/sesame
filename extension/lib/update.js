@@ -2,9 +2,10 @@
 import { ask } from './helper.js';
 import { db, note, save } from './state.js';
 
-const SOURCE = 'https://raw.githubusercontent.com/Jackcornellober/sesame/updates/';
-// The same files by another road, for when the first one is having a bad moment.
-const SPARE = 'https://api.github.com/repos/Jackcornellober/sesame/contents/';
+// The same files at two addresses. The raw file server has turned whole offices away for minutes at a time (503), and
+// the API allows an office 60 requests an hour, so neither is enough alone.
+const API = 'https://api.github.com/repos/Jackcornellober/sesame/contents/';
+const RAW = 'https://raw.githubusercontent.com/Jackcornellober/sesame/updates/';
 const EVERY = 3 * 3600000, SOON = 10 * 60000; // after a check that worked, and after one that didn't
 const current = () => chrome.runtime.getManifest().version;
 
@@ -23,7 +24,7 @@ function base64(bytes) {
 
 /** Fetches a file, trying both addresses in turn. */
 async function get(name, ms) {
-  const roads = [[SOURCE + name, {}], [`${SPARE}${name}?ref=updates`, { accept: 'application/vnd.github.raw+json' }]];
+  const roads = [[`${API}${name}?ref=updates`, { accept: 'application/vnd.github.raw+json' }], [RAW + name, {}]];
   let error;
   for (const wait of [0, 1500, 5000]) {
     await new Promise((r) => setTimeout(r, wait));

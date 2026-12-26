@@ -82,7 +82,7 @@
   let gesture = 0, sentKey = '', keyed = '';
   function capture(from) {
     const near = from?.closest?.('form') ?? from?.form ?? null;
-    let boxes = page.all('input').filter((i) => (i.type === 'password' || seen.has(i)) && i.value && page.visible(i));
+    let boxes = page.all('input').filter((i) => page.isSecret(i) && i.value && page.visible(i));
     if (near && boxes.some((b) => b.form === near)) boxes = boxes.filter((b) => b.form === near);
     if (!boxes.length) {
       const now = page.look();
@@ -116,8 +116,7 @@
     filledAt = Date.now();
     setTimeout(soon, 400);
   }
-  const seen = new WeakSet(); // password boxes switched to plain text by a "show password" button
-  addEventListener('input', (e) => { const t = e.composedPath()[0]; if (e.isTrusted && t instanceof HTMLInputElement && t.type === 'password') seen.add(t); }, true);
+  addEventListener('input', (e) => { const t = e.composedPath()[0]; if (e.isTrusted && t instanceof HTMLInputElement && t.type === 'password') page.revealed.add(t); }, true);
   addEventListener('keydown', (e) => {
     if (!e.isTrusted) return;
     gesture = Date.now();

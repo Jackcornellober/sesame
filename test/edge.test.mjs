@@ -166,3 +166,71 @@ test('Konica Minolta: a login for someone else leaves the choice alone', async (
   await sleep(1200);
   assert.match(await p.innerText('body'), /Public User/);
 });
+
+/** Yealink T73W: an app page that marks its login box autocomplete="new-password". Inputs and button as on the real phone. */
+function yealinkApp(pass = 'phone pw 1') {
+  const st = { logins: [], inside: false };
+  const box = (id, type, label) => `<div class="ivu-input-wrapper"><input id="${id}" type="${type}" autocomplete="${type === 'password' ? 'new-password' : 'off'}" spellcheck="false" placeholder="${label}" maxlength="99" class="ivu-input"></div>`;
+  st.handle = (path, m, f) => {
+    if (path === '/api/auth/login') { st.logins.push(f); st.inside = f.username === 'admin' && f.pwd === pass; return st.inside ? 'ok' : 'no'; }
+    if (path === '/api/state') return st.inside ? 'in' : 'out';
+    return page('Yealink T73W Phone', `<div id="app"></div><script>
+const app = document.querySelector('#app'), $ = (s) => document.querySelector(s);
+function login() {
+  const model = { u: '', p: '' };
+  app.innerHTML = ${JSON.stringify(`<form autocomplete="off" class="ivu-form ivu-form-label-right">${box('idUsername', 'text', 'Username')}${box('idPassword', 'password', 'Password')}<i id="eye" class="ivu-icon ivu-icon-ios-eye-outline" style="display:inline-block;width:20px;height:20px"></i><button type="button" id="idLogin" class="ivu-btn ivu-btn-primary ivu-btn-long"><span>Login</span></button></form><div id="toast"></div>`)};
+  $('#idUsername').oninput = (e) => { model.u = e.target.value; };
+  $('#idPassword').oninput = (e) => { model.p = e.target.value; };
+  $('#eye').onclick = () => { const i = $('#idPassword'); i.type = i.type === 'text' ? 'password' : 'text'; };
+  const go = async () => {
+    const r = await (await fetch('/api/auth/login', { method: 'POST', body: new URLSearchParams({ username: model.u, pwd: model.p }) })).text();
+    if (r.includes('ok')) { location.hash = '#/status'; home(); } else { $('#toast').textContent = 'Incorrect username or password'; setTimeout(() => { $('#toast').textContent = ''; }, 1500); }
+  };
+  $('#idLogin').onclick = go;
+  app.onkeydown = (e) => { if (e.key === 'Enter') go(); };
+}
+function home() { app.onkeydown = null; app.innerHTML = '<h2 id="status">Status</h2><p>Firmware</p><a id="sec">Security</a>'; $('#sec').onclick = security; }
+function security() { app.innerHTML = ${JSON.stringify(`<h2>Password</h2><form autocomplete="off" class="ivu-form">${box('add', 'password', 'New Password')}<button type="button" class="ivu-btn">Confirm</button></form>`)}; }
+fetch('/api/state').then((r) => r.text()).then((x) => (x.includes('in') ? home() : login()));
+</script>`);
+  };
+  return st;
+}
+for (const how of ['button', 'Enter', 'shown password']) {
+  test(`Yealink app page: offers to save (${how}), then signs in by itself`, async () => {
+    const y = yealinkApp(), s = await site(y.handle);
+    const p = await b.open(s.url);
+    await p.click('#idUsername'); await p.keyboard.type('admin');
+    await p.click('#idPassword'); await p.keyboard.type('phone pw 1');
+    if (how === 'shown password') { await p.click('#eye'); await sleep(400); }
+    if (how === 'Enter') { await p.click('#idPassword'); await p.keyboard.press('Enter'); } else await p.click('#idLogin');
+    await (await cardWith(p, 'Save this login?')).click('Save');
+    await cardWith(p, 'Saved.');
+    const [i] = await b.items();
+    assert.equal(i.username, 'admin');
+    assert.equal((await b.call('reveal', { itemId: i.id })).password, 'phone pw 1');
+    y.inside = false;
+    await p.close();
+    const q = await b.open(s.url);
+    await q.waitForSelector('#status', { timeout: 6000 });
+    assert.equal(y.logins.length, 2);
+    // A new password being set on the phone is not a login, whatever it is marked as.
+    await q.click('#sec');
+    await sleep(1500);
+    assert.equal(await q.inputValue('#add'), '');
+    assert.equal(y.logins.length, 2);
+  });
+}
+test('Yealink app page: a wrong password is neither saved nor tried twice', async () => {
+  const y = yealinkApp(), s = await site(y.handle);
+  const p = await b.open(s.url);
+  await p.fill('#idUsername', 'admin'); await p.click('#idPassword'); await p.keyboard.type('nope'); await p.click('#idLogin');
+  await sleep(2500);
+  assert.equal(await card(p), null);
+  await p.close();
+  await b.add({ sites: [s.url], username: 'admin', password: 'also wrong' });
+  const q = await b.open(s.url);
+  await cardWith(q, 'didn’t work');
+  await sleep(2500);
+  assert.equal(y.logins.length, 2);
+});

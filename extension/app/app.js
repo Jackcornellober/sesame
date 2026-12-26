@@ -1,5 +1,6 @@
 import { foldSites, hostOf, kinds, originOf, parseSites } from '../lib/sites.js';
 import { readLogins } from '../lib/csv.js';
+import { onDisk, restart } from '../lib/restart.js';
 import { $, ago, call, doors, el, favicon, shapeIcon } from './kit.js';
 
 const main = $('#main'), sheet = $('#sheet');
@@ -223,7 +224,7 @@ function move() {
 
 /** Version, last check, and a button to look right now. */
 function updates(sw, set) {
-  const u = data.update, waiting = u.installed && u.installed !== data.version;
+  const u = data.update ?? {}, waiting = u.installed && u.installed !== data.version;
   const line = u.error && u.checked ? `${u.error} It tries again by itself.` : waiting ? `Version ${u.installed} is ready. It starts when you leave this page.` : u.latest ? `You have the latest version. Checked ${ago(u.checked)}.` : 'Not checked yet.';
   const button = el('button', { id: 'update', textContent: waiting ? 'Start it now' : 'Check now', onclick: async () => {
     if (waiting) { await run('apply_update'); return; }
@@ -263,4 +264,6 @@ addEventListener('hashchange', async () => { await load(); route(); });
 sheet.addEventListener('click', (e) => { if (e.target === sheet) sheet.close(); });
 sheet.addEventListener('close', () => { if (/^#(add|edit)/.test(location.hash)) history.replaceState(null, '', '#logins'); });
 await load();
-route();
+// Right after an update the files are new while the old version is still running. The two don't match, so switch first.
+const files = await onDisk().catch(() => data.version);
+if (files === data.version || !await restart(files)) route();

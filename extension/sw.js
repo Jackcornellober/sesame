@@ -2,6 +2,7 @@ import { ask } from './lib/helper.js';
 import { covers, hostOf, kinds, originOf } from './lib/sites.js';
 import { clearFailed, db, hasFailed, itemsFor, learn, note, ready, refresh, save, setFailed, setInside, vault } from './lib/state.js';
 import { api } from './lib/api.js';
+import { restart } from './lib/restart.js';
 import { checkUpdate, dueForCheck } from './lib/update.js';
 
 const tabs = new Map(); // tabId -> what is going on there
@@ -517,17 +518,11 @@ async function quiet() {
   return !mine.some((t) => t?.active);
 }
 
-/** A newer version is on disk: load it. Once per version, so a bad copy can't loop. */
+/** A newer version is on disk: load it. */
 async function reload(anyway = false) {
   const { installed } = await ask('hello');
   if (!installed || installed === chrome.runtime.getManifest().version) return false;
-  const { reloadedFor } = await chrome.storage.local.get('reloadedFor');
-  if (reloadedFor === installed || !(anyway || await quiet())) return false;
-  // Reloading closes our own tabs, so they are opened again afterwards.
-  const own = await chrome.tabs.query({ url: `${chrome.runtime.getURL('')}*` });
-  await chrome.storage.local.set({ reloadedFor: installed, reopen: own.map((t) => ({ url: t.url, active: t.active })) });
-  chrome.runtime.reload();
-  return true;
+  return (anyway || await quiet()) && restart(installed, anyway);
 }
 
 let ticking = false;

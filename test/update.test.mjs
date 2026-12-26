@@ -1,6 +1,8 @@
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import { browser, ID, sleep, until } from './harness.mjs';
 
@@ -50,4 +52,35 @@ test('a signed one installs, waits while a Sesame page is in front, then loads a
   assert.equal(now.version, '9.1.0');
   assert.equal(now.items.length, 1);
   assert.equal(now.log[0].what, 'update');
+});
+test('a page opened while an older version still runs switches over, and the settings draw', async () => {
+  const page = b.context.pages().find((p) => p.url().startsWith(`chrome-extension://${ID}/app/`));
+  // Setup run by hand: new files in the folder, the old worker still going.
+  const manifest = JSON.parse(readFileSync(join(b.ext, 'manifest.json'), 'utf8'));
+  writeFileSync(join(b.ext, 'manifest.json'), JSON.stringify({ ...manifest, version: '9.2.0' }));
+  await page.close();
+  const errors = [];
+  b.context.on('page', (p) => p.on('pageerror', (e) => errors.push(e.message)));
+  await b.open(`chrome-extension://${ID}/app/index.html#settings`);
+  const now = await until(async () => {
+    for (const p of b.context.pages().filter((x) => x.url().endsWith('#settings'))) {
+      const v = await p.evaluate(() => (document.querySelector('main h1')?.textContent === 'Settings' ? document.querySelector('#ver').textContent : '')).catch(() => '');
+      if (v.includes('9.2.0')) return v;
+    }
+    return '';
+  }, 'the new version', 10000);
+  assert.match(now, /9\.2\.0/);
+  assert.deepEqual(errors, []);
+});
+test('an older worker that knows nothing of updates does not break the settings', async () => {
+  const p = await b.context.newPage();
+  const errors = [];
+  p.on('pageerror', (e) => errors.push(e.message));
+  await p.addInitScript(() => {
+    const send = chrome.runtime.sendMessage.bind(chrome.runtime);
+    chrome.runtime.sendMessage = async (m) => { const r = await send(m); if (m.type === 'all') delete r.update; return r; };
+  });
+  await p.goto(`chrome-extension://${ID}/app/index.html#settings`);
+  await p.waitForSelector('#update');
+  assert.deepEqual(errors, []);
 });

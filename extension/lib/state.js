@@ -3,7 +3,7 @@ import { ask } from './helper.js';
 import { covers } from './sites.js';
 
 export const DEFAULTS = {
-  prefs: { paused: false, returnTo: true, never: [], accent: 'cobalt', updates: true },
+  prefs: { paused: false, ask: true, returnTo: true, never: [], accent: 'cobalt', updates: true },
   update: { checked: 0, next: 0, latest: '', installed: '', error: '' },
   failed: {},   // itemId -> { origin: when } : passwords a site has refused
   siteInfo: {}, // origin -> { name, title, kind, path, seen }

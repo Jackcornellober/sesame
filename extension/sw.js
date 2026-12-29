@@ -136,23 +136,26 @@ async function onLogin(m, sender) {
     const item = last ?? (list.length === 1 ? list[0] : null);
     // A box merely called "code" could be a coupon. It counts right after a password, before you are in.
     if (!m.sure && (!a || a.done)) return;
+    if (item?.hasTotp && db.prefs.ask && !last) return offer({ ...base, list: [item], reason: 'ready' });
     if (item?.hasTotp) await enter({ ...base, item });
     return;
   }
   const able = list.filter((i) => i.hasPassword);
   if (!able.length) return;
-  if (leaving) return offer({ ...base, list: able, reason: 'signed_out' });
+  if (leaving && !db.prefs.ask) return offer({ ...base, list: able, reason: 'signed_out' });
   // Someone is typing here already: don't take over.
   if (t.typed) return;
   // On a two-step login, the name you typed first decides whose password belongs here.
   const named = m.step === 'password' && t.typedUser?.origin === origin && Date.now() - t.typedUser.at < 120000 ? t.typedUser.username.toLowerCase() : '';
   const item = forced ?? (named ? able.find((i) => i.username.toLowerCase() === named) : last ?? (able.length === 1 || able[0].primary ? able[0] : null));
   if (named && !item) return;
-  if (!item) return offer({ ...base, list: able, reason: 'several' });
-  if (m.step === 'role' && !forced && item.username && !/admin/i.test(item.username)) return;
-  if (hasFailed(item.id, origin)) return offer({ ...base, list: able, reason: 'before', item });
+  if (!item && !db.prefs.ask) return offer({ ...base, list: able, reason: 'several' });
+  if (m.step === 'role' && !forced && item?.username && !/admin/i.test(item.username)) return;
+  if (item && hasFailed(item.id, origin)) return offer({ ...base, list: able, reason: 'before', item });
   // The password page right after a username page needs no further proof that it is a login.
   const following = last && /^(username|role)$/.test(a?.step) && a.origin === origin;
+  // One click covers the whole login, however many pages it takes.
+  if (db.prefs.ask && !forced && (leaving || !following)) return offer({ ...base, list: named ? [item] : able, reason: 'ready' });
   if (!forced && (!item.auto || !(m.sure || following))) return offer({ ...base, list: able, reason: 'ask' });
   // Signing in works but the page keeps coming back: stop going round in circles.
   t.rounds = (t.rounds ?? []).filter((x) => Date.now() - x < 60000);
@@ -164,10 +167,10 @@ async function onLogin(m, sender) {
   await enter({ ...base, item });
 }
 
-async function enter({ doc, tabId, frameId, origin, step, item, title, kind, anywhere = false }) {
+async function enter({ doc, tabId, frameId, origin, step, item, title, kind, wanted, anywhere = false }) {
   const t = tab(tabId);
   const again = t.attempt && !t.attempt.done && t.attempt.itemId === item.id && t.attempt.origin === origin;
-  t.attempt = { itemId: item.id, origin, step, frameId, at: Date.now(), wanted: again ? t.attempt.wanted : wantedPage(t, origin, frameId) };
+  t.attempt = { itemId: item.id, origin, step, frameId, at: Date.now(), wanted: again ? t.attempt.wanted : wanted ?? wantedPage(t, origin, frameId) };
   t.last = { itemId: item.id, at: Date.now() };
   t.out = t.typedUser = null;
   t.ask = null;
@@ -212,7 +215,9 @@ function wantedPage(t, origin, frameId) {
 
 function offer({ doc, tabId, frameId, origin, step, title, kind, list, reason, item, to }) {
   const t = tab(tabId);
-  t.ask = { doc, token: crypto.randomUUID(), frameId, origin, step, title, kind, to, is: 'login' };
+  if (reason === 'ready' && (t.waved === doc || (t.ask?.reason === 'ready' && t.ask.doc === doc && t.ask.step === step))) return undefined;
+  // The page you were heading for is noted now, as the click can come much later.
+  t.ask = { doc, token: crypto.randomUUID(), frameId, origin, step, title, kind, to, reason, is: 'login', wanted: t.attempt?.wanted || wantedPage(t, origin, frameId) };
   const name = item ? nameFor(item, origin) : db.siteInfo[origin]?.name || (list.length === 1 ? list[0].name : hostOf(origin));
   return show(tabId, { is: 'ask', token: t.ask.token, reason, name, to: to ? hostOf(to) : '', choices: list.filter((i) => step === 'code' || i.hasPassword).slice(0, 6).map(choice) }, frameId);
 }
@@ -233,7 +238,7 @@ async function onAnswer(m, sender) {
   const tabId = sender.tab.id, t = tab(tabId), q = t.ask;
   if (!q || q.token !== m.token) return { error: 'This card is out of date. Reload the page.' };
   t.ask = null;
-  if (m.action === 'close') { if (q.is === 'suggest') t.declined = q.origin; return {}; }
+  if (m.action === 'close') { if (q.is === 'suggest') t.declined = q.origin; if (q.reason === 'ready') t.waved = q.doc; return {}; }
   if (q.is === 'save') return saveTyped(tabId, q, m);
   await refresh();
   let item = vault.items.find((i) => i.id === m.itemId);
@@ -297,6 +302,7 @@ function onTyped(m, sender) {
   if (sender.frameId && hostOf(originOf(sender.tab.url)) !== hostOf(origin)) return;
   const username = m.username || (t.typedUser && Date.now() - t.typedUser.at < 120000 && related(t.typedUser.origin, origin) ? t.typedUser.username : '');
   t.attempt = null;
+  if (t.ask) show(tabId, { is: 'none' }, sender.frameId);
   t.ask = null;
   const c = t.typed = { at: Date.now(), kind: m.kind, step: 'password', origin, frameId: sender.frameId, username, password: m.password, formTo: m.formTo, title: m.title, device: m.device };
   // Change-password pages rarely go away afterwards, so look for a complaint instead.
@@ -449,7 +455,7 @@ async function onAuth(d) {
   }
   const list = itemsFor(origin).filter((i) => i.hasPassword);
   const item = list.length === 1 || list[0]?.primary ? list[0] : null;
-  if (item && item.auto && !hasFailed(item.id, origin) && !db.prefs.paused) {
+  if (item && item.auto && !db.prefs.ask && !hasFailed(item.id, origin) && !db.prefs.paused) {
     const key = `${item.id}|${origin}`;
     while (flying.has(key)) await flying.get(key).wait;
     if (hasFailed(item.id, origin)) return main ? (openDoor(d, 'refused'), { cancel: true }) : { cancel: true };
@@ -462,7 +468,7 @@ async function onAuth(d) {
     } catch { flying.delete(key); resolve(); return {}; }
   }
   if (!main) return {};
-  if (db.prefs.never.includes(origin) || (db.prefs.paused && !list.length)) return {};
+  if (!list.length && (db.prefs.never.includes(origin) || db.prefs.paused)) return {};
   openDoor(d, item && hasFailed(item.id, origin) ? 'refused' : 'new');
   return { cancel: true };
 }

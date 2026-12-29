@@ -279,3 +279,16 @@ for (const [what, options] of [['a menu item', {}], ['an icon without words', { 
     assert.equal(y.logins.length, 2);
   });
 }
+test('Konica Minolta: one click picks Administrator and fills the password', async () => {
+  const km = konica(), s = await site(km.handle);
+  await b.add({ sites: [s.url], username: '', password: 'km admin 1' });
+  await b.call('prefs', { set: { ask: true } });
+  const p = await b.open(s.url);
+  await toLogin(p);
+  const c = await cardWith(p, 'Sign in with Sesame?');
+  await sleep(600);
+  assert.equal(km.logins.length, 0);
+  await c.click('Sign in');
+  await p.waitForSelector('#admin', { timeout: 6000 });
+  assert.equal(km.logins.length, 1);
+});

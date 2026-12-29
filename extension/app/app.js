@@ -70,7 +70,7 @@ function logins() {
   } });
   const copy = el('button', { textContent: 'Copy list for Claude', title: 'Names and addresses only', onclick: async () => {
     const lines = items.flatMap((i) => i.sites.map((s) => `- ${siteName(i, s)}: ${s}${kindOf(i) ? ` (${kinds.label(kindOf(i))})` : ''}`));
-    await navigator.clipboard.writeText(`These sites sign in by themselves in my Chrome. Open the address and wait a moment on the login page.\n${lines.join('\n')}`);
+    await navigator.clipboard.writeText(`${data.prefs.ask ? 'My logins for these sites are saved in Sesame, in my Chrome. Open the address, wait a moment on the login page, then click the “Sign in with Sesame?” card at the top right.' : 'These sites sign in by themselves in my Chrome. Open the address and wait a moment on the login page.'}\n${lines.join('\n')}`);
     toast('Copied. No passwords in it.');
   } });
   main.replaceChildren(head('Logins', check, copy, el('button', { className: 'main', textContent: 'Add login', onclick: () => edit({ type: 'site', sites: [] }) })),
@@ -148,7 +148,7 @@ function edit(item) {
     isKey ? '' : el('label', {}, 'Addresses, one per line. Ranges work too', sites),
     el('label', {}, 'Username', user),
     el('div', {}, el('label', { htmlFor: 'f-password', textContent: 'Password' }), el('div', { className: 'pw' }, pw, show, copy, make)),
-    isKey ? '' : el('label', { className: 'check' }, auto, el('span', { textContent: 'Sign in by itself' })),
+    isKey || data.prefs.ask ? '' : el('label', { className: 'check' }, auto, el('span', { textContent: 'Sign in by itself' })),
     isKey ? '' : el('label', { className: 'check' }, primary, el('span', { textContent: 'Main login when a site has several' })),
     el('details', { open: !!(item.note || item.hasTotp) }, el('summary', { textContent: 'More' }),
       isKey ? '' : el('label', {}, 'Authenticator codes', totp), item.hasTotp ? el('label', { className: 'check' }, noTotp, el('span', { textContent: 'Remove the saved setup key' })) : '',
@@ -166,7 +166,7 @@ function welcome() {
   const missing = data.code === 'no_helper';
   main.replaceChildren(el('section', { className: 'hero' }, el('div', {},
     el('h1', {}, missing ? 'One piece is missing' : ['Sign in once.', el('br'), 'Never again.']),
-    el('p', { className: 'lead', textContent: missing ? 'Sesame can’t find its Windows helper, which keeps your passwords. Run Sesame Setup on this PC, then reload this page.' : 'Log in to a site or device the way you always do and press Save. From then on its login page opens by itself, for you and for Claude.' }),
+    el('p', { className: 'lead', textContent: missing ? 'Sesame can’t find its Windows helper, which keeps your passwords. Run Sesame Setup on this PC, then reload this page.' : 'Log in to a site or device the way you always do and press Save. From then on it’s one click on its login page, for you and for Claude.' }),
     el('div', { className: 'acts' }, missing ? el('button', { className: 'main', textContent: 'Check again', onclick: () => location.reload() })
       : [el('button', { className: 'main', textContent: 'Bring in Chrome’s passwords', onclick: () => { location.hash = '#move'; } }), el('button', { textContent: 'Add one by hand', onclick: () => edit({ type: 'site', sites: [] }) })])),
   d.node));
@@ -179,7 +179,7 @@ const DID = { in: 'Signed in', refused: 'Didn’t get in', stuck: 'Page didn’t
 function activity() {
   const mins = Math.round((data.total * 12) / 60);
   main.replaceChildren(head('Activity', data.log.length ? el('button', { textContent: 'Clear', onclick: async () => { await run('forget_log'); await load(); activity(); } }) : ''),
-    el('p', { className: 'lead', textContent: data.total ? `${data.total.toLocaleString()} login${data.total === 1 ? '' : 's'} skipped so far.${mins > 1 ? ` At 12 seconds each, about ${mins < 120 ? `${mins} minutes` : `${Math.round(mins / 60)} hours`} back.` : ''}` : 'Every automatic sign-in shows up here.' }), el('br'),
+    el('p', { className: 'lead', textContent: data.total ? `${data.total.toLocaleString()} login${data.total === 1 ? '' : 's'} skipped so far.${mins > 1 ? ` At 12 seconds each, about ${mins < 120 ? `${mins} minutes` : `${Math.round(mins / 60)} hours`} back.` : ''}` : 'Every sign-in by Sesame shows up here.' }), el('br'),
     el('table', {}, el('tbody', {}, data.log.slice(0, 200).map((l) => el('tr', {}, el('td', { textContent: DID[l.what] ?? l.what, className: l.what === 'refused' ? 'bad' : '' }), el('td', {}, el('b', { textContent: l.name }), el('br'), el('small', { textContent: l.site ? hostOf(l.site) : '' })), el('td', { textContent: ago(l.at), title: new Date(l.at).toLocaleString() }))))));
 }
 
@@ -241,7 +241,7 @@ function settings() {
   const set = async (s) => { await run('prefs', { set: s }); await load(); settings(); };
   const sw = (id, on, label, change) => el('label', { className: 'check' }, el('input', { id, type: 'checkbox', className: 'switch', checked: on, onchange: (e) => change(e.target.checked) }), el('span', { textContent: label }));
   main.replaceChildren(head('Settings'),
-    block('Signing in', '', sw('s-on', !data.prefs.paused, 'Sign in automatically', (v) => set({ paused: !v })), sw('s-back', data.prefs.returnTo, 'Go on to the page you were opening', (v) => set({ returnTo: v }))),
+    block('Signing in', '', sw('s-on', !data.prefs.paused, 'Sesame is on', (v) => set({ paused: !v })), sw('s-ask', data.prefs.ask, 'Ask “Sign in with Sesame?” first', (v) => set({ ask: v })), sw('s-back', data.prefs.returnTo, 'Go on to the page you were opening', (v) => set({ returnTo: v }))),
     updates(sw, set),
     block('Door color', '', el('div', { className: 'swatches' }, ['cobalt', 'garnet', 'emerald', 'onyx'].map((a) => { const d = doors(); d.node.classList.add('ajar'); const holder = el('button', { ariaLabel: a, title: a[0].toUpperCase() + a.slice(1), ariaPressed: String(data.prefs.accent === a), onclick: () => set({ accent: a }) }, d.node); const c = { cobalt: ['#2447ff', '#1733c9'], garnet: ['#c4123f', '#8f0a2c'], emerald: ['#087f5b', '#065f44'], onyx: ['#4a4a55', '#2c2c33'] }[a]; d.node.style.cssText = `--door:${c[0]};--door2:${c[1]}`; return holder; }))),
     block('Never ask to save', data.prefs.never.length ? 'Click one to be asked again.' : 'Sites where you chose “Never ask” appear here.', el('div', { className: 'chips' }, data.prefs.never.map((n) => el('button', { textContent: hostOf(n), onclick: () => set({ never: data.prefs.never.filter((x) => x !== n) }) })))),

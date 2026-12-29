@@ -15,8 +15,8 @@ const own = items.filter((i) => i.type === 'site' && i.sites.some((s) => covers(
 const near = kinds.isLocal(new URL(origin).hostname) ? items.filter((i) => i.type === 'site' && !own.includes(i) && i.sites.some((s) => kinds.isLocal(new URL(s).hostname))).sort((a, b) => b.lastUsed - a.lastUsed).slice(0, 3) : [];
 const list = own.length ? own : near;
 if (list.length) {
-  $('#picks').append(el('p', { className: 'dim', textContent: own.length ? 'Saved for this address' : 'Use a login you already have' }),
-    ...list.map((i) => el('button', { type: 'button', className: 'pick', onclick: () => go({ itemId: i.id }) }, el('span', {}, i.name, el('small', { textContent: i.username })), el('b', { textContent: 'Use' }))));
+  $('#picks').append(el('p', { className: 'dim', textContent: own.length ? 'Sign in with Sesame?' : 'Use a login you already have' }),
+    ...list.map((i) => el('button', { type: 'button', className: 'pick', onclick: () => go({ itemId: i.id }) }, el('span', {}, i.name, el('small', { textContent: i.username })), el('b', { textContent: own.length ? 'Sign in' : 'Use' }))));
 }
 if (own.length) { $('#name').value = own[0].name; $('#username').value = own[0].username; }
 $('#keep').onchange = () => { $('#namebox').hidden = !$('#keep').checked; };

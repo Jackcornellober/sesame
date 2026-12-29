@@ -1,6 +1,6 @@
 # Sesame
 
-Signs in to websites and devices the moment their login page appears, for you and for Claude in Chrome. A login is saved once, from a normal sign-in.
+Signs in to websites and devices for you and for Claude in Chrome. A login is saved once, from a normal sign-in. After that its login page shows a "Sign in with Sesame?" card, and one click does the rest. Settings can drop the question, so pages sign in by themselves.
 
 - `extension/` the Chrome extension, no build step
 - `helper/` the Windows program that keeps the passwords (DPAPI) and installs everything

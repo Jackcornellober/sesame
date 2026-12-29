@@ -43,7 +43,7 @@ export async function browser({ colorScheme = 'light', updates = 'http://127.0.0
   return {
     context, own, call, home, ext: join(dir, 'ext'),
     add: async (item) => (await call('put', { item: { type: 'site', name: 'Test', username: 'jack', password: 'correct horse 1', ...item } })).item,
-    clear: async () => { const { items } = await call('all'); await call('remove', { ids: items.map((i) => i.id) }); await call('prefs', { set: { paused: false, never: [], returnTo: true } }); await own.evaluate(() => chrome.storage.local.set({ siteInfo: {} })); },
+    clear: async () => { const { items } = await call('all'); await call('remove', { ids: items.map((i) => i.id) }); await call('prefs', { set: { paused: false, ask: false, never: [], returnTo: true } }); await own.evaluate(() => chrome.storage.local.set({ siteInfo: {} })); },
     items: async () => (await call('all')).items,
     open: async (url) => { const p = await context.newPage(); await p.goto(url, { waitUntil: 'commit' }).catch(() => {}); return p; },
     close: async () => { await context.close(); rmSync(dir, { recursive: true, force: true }); },

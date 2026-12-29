@@ -121,16 +121,18 @@
   addEventListener('input', (e) => { const t = e.composedPath()[0]; if (e.isTrusted && t instanceof HTMLInputElement && t.type === 'password') page.revealed.add(t); }, true);
   addEventListener('keydown', (e) => {
     if (!e.isTrusted) return;
-    gesture = Date.now();
     const t = e.composedPath()[0];
-    if (e.key === 'Enter' && t instanceof Element && !t.closest('sesame-ui')) touch();
+    if (t instanceof Element && t.closest('sesame-ui')) return;
+    gesture = Date.now();
+    if (e.key === 'Enter') touch();
     if (e.key === 'Enter' && t instanceof HTMLInputElement) capture(t);
   }, true);
   addEventListener('click', (e) => {
     if (!e.isTrusted) return;
-    gesture = Date.now();
     const t = e.composedPath()[0];
+    // A click on our own card is not you typing a login: what follows it is our own sending.
     if (!(t instanceof Element) || t.closest('sesame-ui')) return;
+    gesture = Date.now();
     touch();
     const b = t.closest('button,input[type=submit],input[type=button],input[type=image],a,[role=button],[onclick],[class*=btn i],[class*=button i]');
     if (!b) {

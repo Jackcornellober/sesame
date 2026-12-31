@@ -1,0 +1,15 @@
+body{width:372px;padding:16px;display:grid;gap:12px;overflow-x:hidden}
+header{display:flex;align-items:center;gap:12px}header>div:nth-child(2){flex:1}header h1{font-size:19px}header p{font-size:13px;margin-top:2px}
+#gate{width:46px;height:46px}
+#here{display:flex;align-items:center;gap:12px;padding:12px;border-radius:16px;background:var(--wash)}
+#here>div{flex:1}#here b,#list b{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}#here small{display:block}
+#here button{padding:8px 12px;font-size:14px}
+#alert{padding:12px 14px;border-radius:14px;background:var(--soft);font-size:14px}#alert button{margin-top:9px}
+#list{display:grid;gap:2px;max-height:290px;overflow-y:auto;margin:0 -8px;padding:0 0}
+.row{display:flex;align-items:center;gap:11px;width:100%;text-align:left;padding:7px 8px;background:none;border-radius:13px;font-weight:500}
+.row.at,.row:hover{background:var(--panel);filter:none}.row>span:last-of-type{flex:1}.row small{display:block;overflow:hidden;text-overflow:ellipsis}
+.row b{font-weight:600}.row .shape,.row .fav,#here .shape,#here .fav{width:34px;height:34px}.row .fav,#here .fav{padding:7px}
+.row em{font-style:normal;font-size:12px;color:var(--dim)}
+.none{padding:18px 8px;text-align:center;color:var(--dim)}
+footer{display:flex;gap:8px}footer button{flex:1}
+body.sesame #gate{position:fixed;inset:0;width:auto;height:auto;z-index:9;background:var(--bg);padding:12%;display:grid;place-items:center;animation:big .4s}@keyframes big{from{opacity:0}}

@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Finish setting up Sesame</title><link rel="icon" href="../icons/32.png"><link rel="stylesheet" href="../app/theme.css">
+<style>
+main{max-width:1000px;margin:auto;padding:clamp(28px,5vw,64px) 24px}
+header{display:grid;grid-template-columns:1fr 150px;gap:40px;align-items:center;margin-bottom:36px}header h1{font-size:clamp(30px,4.4vw,46px)}header p{color:var(--dim);font-size:18px;margin-top:14px;max-width:46ch}
+ol{list-style:none;padding:0;display:grid;gap:14px}li{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,340px);gap:28px;align-items:center;padding:24px 26px;border-radius:22px;background:var(--panel)}
+li h2{font-size:19px}li p{color:var(--dim);margin:8px 0 0}.copy{display:flex;gap:8px;margin-top:14px;align-items:center}.copy code{flex:1;padding:10px 13px;border-radius:12px;background:var(--bg);font:14px/1.45 Consolas,ui-monospace,monospace;overflow-wrap:anywhere}
+.pic{height:112px;border-radius:14px;background:var(--bg);border:1px solid var(--line);padding:12px;position:relative;overflow:hidden;font-size:13px}
+.bar{height:32px;border-radius:99px;background:var(--soft);padding:6px 15px;font-size:13.5px}.tl{display:flex;justify-content:space-between;align-items:center;font-weight:600}
+.on{display:flex;gap:9px;align-items:center;padding:5px 9px;border-radius:99px;outline:3px solid var(--door);font-weight:600}.on i{width:34px;height:19px;border-radius:99px;background:var(--fill);position:relative}.on i::after{content:"";position:absolute;right:3px;top:3px;width:13px;height:13px;border-radius:50%;background:#fff}
+.btns{display:flex;gap:8px;margin-top:26px}.btns span{border:1px solid var(--line);padding:6px 12px;border-radius:99px;color:var(--dim);white-space:nowrap}.btns span:first-child{outline:3px solid var(--door);color:var(--fg);font-weight:600}
+footer{margin-top:28px;color:var(--dim)}@media(max-width:760px){li,header{grid-template-columns:minmax(0,1fr)}header .doors{width:90px;order:-1}}
+</style></head>
+<body><main><header><div><h1>One last step, in Chrome</h1><p>The Windows part is installed. Chrome only lets you add the other half yourself.</p></div>
+<div class="doors ajar"><svg viewBox="0 0 24 24" aria-hidden="true"><g class="arch"><path class="g" d="M4 21V11a8 8 0 0 1 16 0v10z"/><path class="g2" d="M7.6 21v-9.2a4.4 4.4 0 0 1 8.8 0V21z"/><path class="g3" d="M9.9 21v-7.4a2.1 2.1 0 0 1 4.2 0V21z"/><path class="l" d="M4 21V3h8v18z"/><path class="r" d="M20 21V3h-8v18z"/></g></svg></div></header>
+<ol><li><div><h2>Open Chrome’s extensions page</h2><p>Copy this, paste it in a new tab’s address bar and press Enter.</p><div class="copy"><code id="a">chrome://extensions</code><button class="main" data-c="a">Copy</button></div></div><div class="pic" aria-hidden="true"><div class="bar">chrome://extensions</div></div></li>
+<li><div><h2>Turn on Developer mode</h2><p>The switch is at the top right. Leave it on: Chrome needs it for extensions that aren’t from its store.</p></div><div class="pic" aria-hidden="true"><div class="tl"><span>Extensions</span><span class="on">Developer mode <i></i></span></div></div></li>
+<li><div><h2>Press “Load unpacked” and pick this folder</h2><p>Copy the path, paste it in the box at the bottom of the window that opens, then press Select Folder.</p><div class="copy"><code id="p"></code><button class="main" data-c="p">Copy</button></div></div><div class="pic" aria-hidden="true"><div class="tl"><span>Extensions</span></div><div class="btns"><span>Load unpacked</span><span>Pack extension</span></div></div></li></ol>
+<footer>Sesame opens its own page when it’s in. If Chrome says Load unpacked is blocked, your company’s Chrome policy is stopping it.</footer></main>
+<script src="guide.js"></script></body></html>

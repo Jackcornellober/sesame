@@ -100,6 +100,7 @@ test('typing the login yourself makes the card go away', async () => {
   await p.fill('#username', 'jack');
   await p.click('#password');
   await p.keyboard.type(PASSWORD);
+  await sleep(150); // this page switches its button on a moment after the typing
   await p.keyboard.press('Enter');
   await welcome(p);
   await until(async () => !(await card(p)), 'no card');

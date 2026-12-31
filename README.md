@@ -26,6 +26,7 @@ The signing key is not in this repository. Without it nobody, including someone 
 The extension's signing key is not needed: the id comes from `key` in the manifest and is also in `extension/EXTENSION_ID`.
 
 ## Behaviour worth knowing
+- A password typed into a saved local device's settings, such as a scanner's folder account, is offered as a key. Keys fill password boxes on settings pages of saved sites.
 - A password goes only to the exact address it was saved for (http may become https on the same host), and only from a frame on the same host as the tab.
 - After one refusal it stops, because phones and scanners lock after a few tries. A new password or a click on "Try again" resumes.
 - It acts only when the page calls itself a login. Otherwise it asks. Settings, sign-up and change-password pages are left alone.

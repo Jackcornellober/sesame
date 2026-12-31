@@ -149,15 +149,15 @@ globalThis.sesameUI ??= (() => {
       if (action !== 'save') close(true);
       const r = await send({ type: 'answer', token: v.token, action, name: name.value, username: user.value });
       if (action !== 'save') return;
-      if (r?.ok) done(v.update ? 'Password updated' : 'Saved. Sesame has it from now on', v.update ? v.name : name.value || v.name, 3200);
+      if (r?.ok) done(v.update ? 'Password updated' : v.key ? 'Saved as a key' : 'Saved. Sesame has it from now on', v.update ? v.name : name.value || v.name, 3200);
       else { err.textContent = r?.error ?? 'Sesame was restarted. Sign in again to save.'; err.hidden = false; }
     };
     const card = el('div', { className: 'card' },
-      el('div', { className: 'head' }, mark(''), el('div', {}, el('b', { textContent: v.update ? 'Update the password?' : 'Save this login?' }),
-        el('p', { textContent: v.update ? (v.shared ? `${v.name}: changes it for all ${v.shared} addresses.` : `The saved one for ${v.name} is different.`) : v.host }))),
+      el('div', { className: 'head' }, mark(''), el('div', {}, el('b', { textContent: v.update ? 'Update the password?' : v.key ? 'Save this as a key?' : 'Save this login?' }),
+        el('p', { textContent: v.update ? (v.shared ? `${v.name}: changes it for all ${v.shared} addresses.` : `The saved one for ${v.name} is different.`) : v.key ? 'Sesame can then fill it in on your other devices.' : v.host }))),
       v.update ? null : el('label', {}, 'Name', name), v.update ? null : el('label', {}, 'Username', user),
       el('div', { className: 'row' }, el('button', { className: 'btn main', type: 'button', textContent: v.update ? 'Update' : 'Save', onclick: (e) => answer(e, 'save') }), el('button', { className: 'btn', type: 'button', textContent: 'Not now', onclick: (e) => answer(e, 'close') })),
-      v.update ? null : el('button', { className: 'never', type: 'button', textContent: 'Never ask on this site', onclick: (e) => answer(e, 'never') }), err);
+      v.update || v.key ? null : el('button', { className: 'never', type: 'button', textContent: 'Never ask on this site', onclick: (e) => answer(e, 'never') }), err);
     card.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target instanceof HTMLInputElement) answer(e, 'save'); if (e.key === 'Escape') answer(e, 'close'); });
     card.setAttribute('role', 'dialog');
     card.setAttribute('aria-label', 'Sesame: save this login?');

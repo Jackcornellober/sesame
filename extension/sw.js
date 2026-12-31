@@ -317,7 +317,27 @@ function onTyped(m, sender) {
   setTimeout(() => { if (t.typed === c) t.typed = null; }, 120000);
 }
 
+/** A password typed into a device's settings, such as a scanner's folder account: offer to keep it as a key. */
+async function offerKey(tabId, c) {
+  if (db.prefs.paused || !kinds.isLocal(new URL(c.origin).hostname)) return;
+  await refresh();
+  // Only on devices you have saved, and never the device's own login typed somewhere else.
+  if (vault.error || !itemsFor(c.origin).length) return;
+  for (const i of itemsFor(c.origin)) if ((await ask('match', { site: c.origin, username: i.username, password: c.password }).catch(() => null))?.status === 'known') return;
+  const keys = vault.items.filter((i) => i.type === 'key' && i.hasPassword), same = (i) => i.username.toLowerCase() === c.username.toLowerCase();
+  let old = null;
+  for (const k of keys) {
+    const known = (await ask('reveal', { itemId: k.id }).catch(() => null))?.password === c.password;
+    if (known && (same(k) || !c.username)) return;
+    if (!known && c.username && same(k)) old = k;
+  }
+  const view = { is: 'save', key: true, token: crypto.randomUUID(), update: !!old, name: old?.name ?? (c.username || 'Network folder password'), username: c.username, shared: 0, local: true, host: hostOf(c.origin) };
+  tab(tabId).ask = { ...c, kind: 'key', is: 'save', at: Date.now(), itemId: old?.id, token: view.token, view };
+  show(tabId, view, c.frameId);
+}
+
 async function offerSave(tabId, c, landed = '') {
+  if (c.kind === 'key') return offerKey(tabId, c);
   if (c.kind === 'login') setInside(c.origin);
   if (db.prefs.never.includes(c.origin)) return;
   await refresh();
@@ -325,7 +345,7 @@ async function offerSave(tabId, c, landed = '') {
   let { username } = c;
   const saved = itemsFor(c.origin);
   // Another account's password being set on a site you are signed in to is not that site's own.
-  if (c.kind !== 'login' && username && saved.length && !saved.some((i) => i.username.toLowerCase() === username.toLowerCase())) return;
+  if (c.kind !== 'login' && username && saved.length && !saved.some((i) => i.username.toLowerCase() === username.toLowerCase())) return offerKey(tabId, c);
   if (!username && c.kind !== 'login') username = (saved.find((i) => i.id === tab(tabId).last?.itemId) ?? (saved.length === 1 ? saved[0] : null))?.username ?? '';
   const r = await ask('match', { site: c.origin, username, password: c.password }).catch(() => null);
   if (!r) return;
@@ -359,10 +379,10 @@ async function saveTyped(tabId, q, m) {
   if (m.action === 'never') { db.prefs.never.push(q.origin); await save('prefs'); return {}; }
   try {
     const formTo = q.formTo && q.formTo !== q.origin ? [q.formTo] : [];
-    const fields = q.itemId ? { id: q.itemId, password: q.password } : { type: 'site', name: m.name?.trim() || q.view.name, kind: q.device, username: (m.username ?? q.username).trim(), password: q.password, sites: [q.origin], formTo, auto: true, note: '' };
+    const fields = q.itemId ? { id: q.itemId, password: q.password } : q.kind === 'key' ? { type: 'key', name: m.name?.trim() || q.view.name, username: (m.username ?? q.username).trim(), password: q.password, sites: [], note: '' } : { type: 'site', name: m.name?.trim() || q.view.name, kind: q.device, username: (m.username ?? q.username).trim(), password: q.password, sites: [q.origin], formTo, auto: true, note: '' };
     const { item } = await ask('put', { item: fields });
     clearFailed(item.id);
-    learn(q.origin, { title: q.title, kind: q.device, name: item.sites.length === 1 ? item.name : '' });
+    if (q.kind !== 'key') learn(q.origin, { title: q.title, kind: q.device, name: item.sites.length === 1 ? item.name : '' });
     note(q.itemId ? 'updated' : 'saved', item, q.origin);
     await refresh();
     return { ok: true };

@@ -100,15 +100,18 @@
       else if (!c && a.value === b.value) {
         pw = a;
         // Two equal boxes are a new password for this site only if the page is about its password.
-        kind = /pass|security|sign-?up|regist|account/i.test(`${location.pathname} ${document.title} ${page.all('h1,h2,h3,legend').filter(page.visible).map((h) => h.innerText).join(' ')}`) ? 'new' : '';
-        if (!kind) return;
+        // Otherwise it is a password for something else, like the account a scanner saves to a folder with: a key.
+        kind = /pass|security|sign-?up|regist|account/i.test(`${location.pathname} ${document.title} ${page.all('h1,h2,h3,legend').filter(page.visible).map((h) => h.innerText).join(' ')}`) ? 'new' : 'key';
       } else return;
     } else {
       const scope = pw.form ?? document;
-      if ([...scope.querySelectorAll('input,textarea')].filter((i) => (page.isText(i) || i.type === 'textarea') && page.visible(i)).length > 3) return;
-      if (page.look().step !== 'password') return;
-      if (from !== pw && from instanceof Element && from.localName !== 'form' && page.NOT.test(page.caption(from))) return;
+      if (page.look().step !== 'password') kind = 'key';
+      else if ([...scope.querySelectorAll('input,textarea')].filter((i) => (page.isText(i) || i.type === 'textarea') && page.visible(i)).length > 3) return;
     }
+    const button = from !== pw && from instanceof Element && from.localName !== 'form';
+    if (button && kind !== 'change' && kind !== 'new' && page.NOT.test(page.caption(from))) return;
+    // A key counts only when you typed it yourself and sent the form it is in.
+    if (kind === 'key' && (!page.revealed.has(pw) || (pw.form && from instanceof Element && from.closest('form') !== pw.form))) return;
     const username = (page.usernameFor(pw)?.value ?? '').trim();
     const key = `${username}\n${pw.value}\n${Math.floor(Date.now() / 1500)}`;
     if (key === sentKey) return;

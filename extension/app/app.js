@@ -175,7 +175,7 @@ function welcome() {
 
 // ---- activity ----------------------------------------------------------------------------------------------
 
-const DID = { in: 'Signed in', refused: 'Didn’t get in', stuck: 'Page didn’t respond', saved: 'Saved', updated: 'Password updated', edited: 'Edited', key: 'Key filled in', update: 'Updated' };
+const DID = { in: 'Signed in', refused: 'Didn’t get in', stuck: 'Page didn’t respond', cert: 'Device key changed', saved: 'Saved', updated: 'Password updated', edited: 'Edited', key: 'Key filled in', update: 'Updated' };
 function activity() {
   const mins = Math.round((data.total * 12) / 60);
   main.replaceChildren(head('Activity', data.log.length ? el('button', { textContent: 'Clear', onclick: async () => { await run('forget_log'); await load(); activity(); } }) : ''),
@@ -243,10 +243,37 @@ function settings() {
   main.replaceChildren(head('Settings'),
     block('Signing in', '', sw('s-on', !data.prefs.paused, 'Sesame is on', (v) => set({ paused: !v })), sw('s-ask', data.prefs.ask, 'Ask “Sign in with Sesame?” first', (v) => set({ ask: v })), sw('s-back', data.prefs.returnTo, 'Go on to the page you were opening', (v) => set({ returnTo: v }))),
     updates(sw, set),
+    certBlock(),
     block('Door color', '', el('div', { className: 'swatches' }, ['cobalt', 'garnet', 'emerald', 'onyx'].map((a) => { const d = doors(); d.node.classList.add('ajar'); const holder = el('button', { ariaLabel: a, title: a[0].toUpperCase() + a.slice(1), ariaPressed: String(data.prefs.accent === a), onclick: () => set({ accent: a }) }, d.node); const c = { cobalt: ['#2447ff', '#1733c9'], garnet: ['#c4123f', '#8f0a2c'], emerald: ['#087f5b', '#065f44'], onyx: ['#4a4a55', '#2c2c33'] }[a]; d.node.style.cssText = `--door:${c[0]};--door2:${c[1]}`; return holder; }))),
     block('Never ask to save', data.prefs.never.length ? 'Click one to be asked again.' : 'Sites where you chose “Never ask” appear here.', el('div', { className: 'chips' }, data.prefs.never.map((n) => el('button', { textContent: hostOf(n), onclick: () => set({ never: data.prefs.never.filter((x) => x !== n) }) })))),
     block('Shortcuts', '', el('p', { textContent: 'Ctrl+Shift+L opens Sesame from any page.' }), el('p', { textContent: 'Type ses, a space and a name in the address bar to jump straight in, like “ses front desk”.' }), el('button', { textContent: 'Change the shortcut', onclick: () => chrome.tabs.create({ url: 'chrome://extensions/shortcuts' }) })),
     block('Where passwords live', '', el('p', { textContent: 'Encrypted by Windows for your account on this PC. Another Windows user, or a copied file, can’t open them. A program running as you could, as with Chrome’s own passwords. Nothing is sent anywhere except to the sites you saved.' })));
+}
+
+/** A device you trust showed Chrome's certificate warning, because Chrome is running without the remembered keys. */
+function cert(url) {
+  const d = doors();
+  main.replaceChildren(el('section', { className: 'hero' }, el('div', {},
+    el('h1', { textContent: 'Chrome needs a restart for this device' }),
+    el('p', { className: 'lead', textContent: `${hostOf(originOf(url))} has a certificate that nobody signed, which is normal for a device on your network. Sesame remembers its key, but this Chrome wasn’t started with the keys, so it still warns. Your tabs come back after the restart.` }),
+    el('div', { className: 'acts' }, el('button', { id: 'restart', className: 'main', textContent: 'Restart Chrome', onclick: async () => { if (await run('restart_chrome')) toast('Restarting Chrome…'); } }),
+      el('button', { id: 'warning', textContent: 'Show Chrome’s warning', onclick: async () => { await call('cert_pass'); location.replace(url); } }))),
+  d.node));
+}
+
+function certBlock() {
+  const c = data.certs ?? { pins: [], active: false }, n = c.pins.length;
+  const line = !n ? 'No device keys remembered yet.' : `${n} device key${n === 1 ? '' : 's'} remembered. ${c.active ? 'Chrome is using them.' : c.canLaunch ? 'Chrome isn’t using them yet: it has to be started again.' : ''}`;
+  const all = el('button', { id: 'pin-all', textContent: 'Remember all saved devices', onclick: async () => {
+    all.disabled = true;
+    const r = await run('pin_all');
+    await load();
+    settings();
+    if (r) toast(r.of ? `${r.added} new, ${r.of - r.added - r.missed} known${r.missed ? `, ${r.missed} didn’t answer` : ''}` : 'No saved device uses https.');
+  } });
+  return block('Device certificates', 'Devices on your network have certificates nobody signed, so Chrome warns about them. Sesame remembers the key of each device you sign in to. Started from the “Chrome with Sesame” shortcut, Chrome skips the warning for exactly those keys.',
+    el('p', { id: 'certs', textContent: line }), all,
+    n && !c.active && c.canLaunch ? el('button', { id: 'restart', className: 'main', textContent: 'Restart Chrome', onclick: async () => { if (await run('restart_chrome')) toast('Restarting Chrome…'); } }) : '');
 }
 
 // ---- which page --------------------------------------------------------------------------------------------
@@ -256,6 +283,7 @@ function route() {
   const [view, arg] = location.hash.slice(1).split('=');
   const key = VIEWS[view] ? view : 'logins';
   for (const a of document.querySelectorAll('nav a:not(#brand)')) if (a.hash === `#${key === 'welcome' ? 'logins' : key}`) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
+  if (view === 'cert' && arg) return cert(decodeURIComponent(arg));
   VIEWS[key]();
   if (view === 'add') edit({ type: 'site', sites: arg ? [decodeURIComponent(arg)] : [] });
   if (view === 'edit') { const i = data.items.find((x) => x.id === arg); if (i) edit(i); }

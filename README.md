@@ -31,4 +31,5 @@ The extension's signing key is not needed: the id comes from `key` in the manife
 - After one refusal it stops, because phones and scanners lock after a few tries. A new password or a click on "Try again" resumes.
 - It acts only when the page calls itself a login. Otherwise it asks. Settings, sign-up and change-password pages are left alone.
 - The password is in the login box from the moment it is filled until the page moves on, 2.5 seconds at most.
-- Pages that need a click-through for an unknown certificate, CAPTCHAs, and codes sent to a phone still need a person.
+- Certificate warnings on local devices: when you sign in to an https device on your network, the helper connects to it once and remembers the fingerprint of its key. The "Chrome with Sesame" shortcut starts Chrome with `--ignore-certificate-errors-spki-list` for exactly those keys, so the warning is skipped for them and for nothing else. A device whose key changes warns again. Public sites are never remembered. Chrome shows a bar about the flag when it starts, and has to be restarted to pick up a new device. Chrome started any other way warns as before.
+- CAPTCHAs, codes sent to a phone, and certificate warnings of devices Sesame doesn't know still need a person.

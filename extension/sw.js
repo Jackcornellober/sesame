@@ -1,7 +1,7 @@
 import { ask } from './lib/helper.js';
 import { covers, hostOf, kinds, originOf } from './lib/sites.js';
 import { clearFailed, db, hasFailed, itemsFor, learn, note, ready, refresh, save, setFailed, setInside, vault } from './lib/state.js';
-import { api } from './lib/api.js';
+import { api, certs, rememberKey } from './lib/api.js';
 import { restart } from './lib/restart.js';
 import { checkUpdate, dueForCheck } from './lib/update.js';
 
@@ -262,6 +262,7 @@ async function onClear(m, sender) {
     a.sawIn = m.in;
     t.signedIn = a.origin;
     setInside(a.origin);
+    rememberKey(a.origin, vault.items.find((i) => i.id === a.itemId));
     const item = vault.items.find((i) => i.id === a.itemId);
     if (item) {
       clearFailed(item.id, a.origin);
@@ -351,7 +352,7 @@ async function offerSave(tabId, c, landed = '') {
   if (!r) return;
   if (r.status === 'known') {
     const item = vault.items.find((i) => i.id === r.itemId);
-    if (item) { clearFailed(item.id, c.origin); learn(c.origin, { title: c.title, kind: c.device }); }
+    if (item) { clearFailed(item.id, c.origin); learn(c.origin, { title: c.title, kind: c.device }); rememberKey(c.origin, item); }
     return;
   }
   const item = vault.items.find((i) => i.id === r.itemId);
@@ -382,6 +383,7 @@ async function saveTyped(tabId, q, m) {
     const fields = q.itemId ? { id: q.itemId, password: q.password } : q.kind === 'key' ? { type: 'key', name: m.name?.trim() || q.view.name, username: (m.username ?? q.username).trim(), password: q.password, sites: [], note: '' } : { type: 'site', name: m.name?.trim() || q.view.name, kind: q.device, username: (m.username ?? q.username).trim(), password: q.password, sites: [q.origin], formTo, auto: true, note: '' };
     const { item } = await ask('put', { item: fields });
     clearFailed(item.id);
+    if (q.kind !== 'key') rememberKey(q.origin, item);
     if (q.kind !== 'key') learn(q.origin, { title: q.title, kind: q.device, name: item.sites.length === 1 ? item.name : '' });
     note(q.itemId ? 'updated' : 'saved', item, q.origin);
     await refresh();
@@ -433,6 +435,19 @@ chrome.webNavigation.onCommitted.addListener((d) => {
   if (t.declined && originOf(d.url) !== t.declined) t.declined = '';
   if (/\/(log|sign)-?(out|off)\b/i.test(d.url)) signedOut(t, new URL(d.url).hostname);
 });
+
+// ---- certificate warnings -----------------------------------------------------------------------------------
+
+// Chrome lets nobody touch its warning page. For a device whose key Sesame remembers, the warning only shows when Chrome
+// wasn't started with the keys, so say that, with a button that restarts it.
+const warned = new Map(); // tabId -> when you asked to see Chrome's own warning
+chrome.webNavigation.onErrorOccurred.addListener(async (d) => {
+  if (d.frameId || !/ERR_CERT_/.test(d.error) || Date.now() - (warned.get(d.tabId) ?? 0) < 60000) return;
+  const origin = originOf(d.url), c = await certs();
+  if (!c.canLaunch || c.active || !c.pins.some((p) => p.site === origin)) return;
+  chrome.tabs.update(d.tabId, { url: `${chrome.runtime.getURL('app/index.html')}#cert=${encodeURIComponent(d.url)}` }).catch(() => {});
+});
+chrome.tabs.onRemoved.addListener((id) => warned.delete(id));
 
 // ---- sites that use the browser's own password box ----------------------------------------------------------
 
@@ -549,6 +564,7 @@ const fromPage = {
 const fromOurs = {
   ...api,
   door_submit: doorSubmit,
+  cert_pass: (m, sender) => { warned.set(sender.tab.id, Date.now()); return { ok: true }; },
   door_bypass: ({ url }) => { bypass.add(originOf(url)); return { ok: true }; },
   here: async ({ tabId, url }) => ({ state: tabs.get(tabId)?.attempt?.done ? 'in' : '', items: itemsFor(originOf(url)).map((i) => i.id) }),
   sign_in_here: async ({ tabId, itemId }) => {

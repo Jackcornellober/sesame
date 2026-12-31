@@ -42,6 +42,10 @@ Times are ms since epoch. `sites` are exact origins, normalised like `new URL(x)
 - `import {items:[{name,site,username,password,note?,kind?}]}` -> `{added, updated, skipped}`. Same site+username: update if the password differs, skip if same. One vault write in all.
 - `backup {passphrase}` -> `{path}` writes `Sesame backup YYYY-MM-DD.sesame` to the user's Downloads (add " (2)" if taken). scrypt + AES-256-GCM. min 8 chars.
 - `update {release, data}` -> `{version}`. `release` = text of latest.json (`{payload, sig}`), `data` = base64 of the program. Installs only if signed, whole and newer; else `bad_update`.
+- `pin {site}` -> `{status:"new"|"same"|"changed", site}`. https and local hosts only (private addresses, names without a dot, .local and the like), else `not_local`. The helper opens a TLS connection to the device and stores the base64 SHA-256 of its certificate's public key in `pins.json`.
+- `unpin {sites}` -> `{}`. `pins` -> `{pins:[{site,name,at,spki}], active, canLaunch}`. `active` = this Chrome was started by the helper with the current list.
+- `chrome` -> `{}` restarts Chrome with the list (a detached `sesame.exe --chrome --restart`).
+- `sesame.exe --chrome [addresses]` is what the shortcut runs: starts Chrome with `--ignore-certificate-errors-spki-list=<pins>` and `--user-data-dir=<the usual folder>`, or offers a restart when Chrome is running without the list.
 - `restore {data, passphrase}` data = base64 file -> `{added, updated, skipped}` merge by id, then by site+username; newer `updated` wins.
 
 ### Storage

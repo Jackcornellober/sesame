@@ -29,5 +29,9 @@ func main() {
 		}
 		return
 	}
+	// The "Chrome with Sesame" shortcut: starts Chrome so that it accepts the certificates of remembered devices.
+	if slices.Contains(args, "--chrome") {
+		os.Exit(launchChrome(dataDir(), args))
+	}
 	os.Exit(setup(slices.Contains(args, "--uninstall"), slices.Contains(args, "--quiet")))
 }

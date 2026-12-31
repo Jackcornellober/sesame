@@ -20,7 +20,7 @@ export async function until(fn, what = 'condition', ms = 8000) {
   }
 }
 
-export async function browser({ colorScheme = 'light', updates = 'http://127.0.0.1:9/', spare = 'http://127.0.0.1:9/', updateKey = '' } = {}) {
+export async function browser({ colorScheme = 'light', updates = 'http://127.0.0.1:9/', spare = 'http://127.0.0.1:9/', updateKey = '', args = [], env = {} } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'sesame-'));
   const host = join(dir, 'host'), home = join(dir, 'home'), hosts = join(dir, 'profile/NativeMessagingHosts');
   mkdirSync(hosts, { recursive: true });
@@ -34,8 +34,8 @@ export async function browser({ colorScheme = 'light', updates = 'http://127.0.0
   writeFileSync(join(hosts, 'com.sesame.helper.json'), JSON.stringify({ name: 'com.sesame.helper', description: 'Sesame', path: host, type: 'stdio', allowed_origins: [`chrome-extension://${ID}/`] }));
   const context = await chromium.launchPersistentContext(join(dir, 'profile'), {
     executablePath: process.env.CHROME ?? '/usr/bin/google-chrome', headless: false, colorScheme, viewport: { width: 1100, height: 720 },
-    env: { ...process.env, SESAME_HOME: home, SESAME_UPDATE_KEY: updateKey, SESAME_TEST_EXT: join(dir, 'ext') },
-    args: ['--headless=new', `--load-extension=${join(dir, 'ext')}`, `--disable-extensions-except=${join(dir, 'ext')}`],
+    env: { ...process.env, SESAME_HOME: home, SESAME_UPDATE_KEY: updateKey, SESAME_TEST_EXT: join(dir, 'ext'), SESAME_TEST_CAN_LAUNCH: '1', ...env },
+    args: ['--headless=new', `--load-extension=${join(dir, 'ext')}`, `--disable-extensions-except=${join(dir, 'ext')}`, ...args],
   });
   if (!context.serviceWorkers().length) await context.waitForEvent('serviceworker', { timeout: 15000 });
   const own = await until(() => context.pages().find((p) => p.url().includes('app/index.html')), 'the welcome page');

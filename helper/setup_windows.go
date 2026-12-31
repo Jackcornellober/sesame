@@ -92,7 +92,11 @@ func install(dir string) error {
 	if err := step("The Chrome extension couldn't be unpacked", unpack(extensionFiles(), filepath.Join(dir, "extension"))); err != nil {
 		return err
 	}
-	return step("Sesame couldn't be connected to Chrome", register(dir, exe, strings.TrimSpace(string(id))))
+	if err := step("Sesame couldn't be connected to Chrome", register(dir, exe, strings.TrimSpace(string(id)))); err != nil {
+		return err
+	}
+	addShortcuts(exe) // nice to have, so a failure here doesn't fail the setup
+	return nil
 }
 
 // copySelf puts this exe at dst. Chrome may be running the one that's there: that can't be overwritten, but it can be renamed.
@@ -288,8 +292,9 @@ func remove(dir string, quiet bool) int {
 		registry.DeleteKey(registry.CURRENT_USER, k)
 	}
 	stopHelpers(dir)
+	removeShortcuts()
 	err := os.RemoveAll(filepath.Join(dir, "extension"))
-	files := []string{hostName + ".json", "sesame.exe.new", "vault.lock", "update.lock", "sesame-update.exe", "vault.dat.tmp", "vault.bak.tmp"}
+	files := []string{hostName + ".json", "sesame.exe.new", "vault.lock", "update.lock", "pins.lock", "pins.json", "chrome.json", "sesame-update.exe", "vault.dat.tmp", "vault.bak.tmp"}
 	if forget {
 		files = append(files, "vault.dat", "vault.bak")
 	}

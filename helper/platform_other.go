@@ -86,6 +86,20 @@ func init() {
 	}
 }
 
+// Chrome is only started on Windows. Tests can pretend, and then see what was asked for.
+func canLaunch() bool { return os.Getenv("SESAME_TEST_CAN_LAUNCH") != "" }
+
+func chromeHas(dir, flag string) bool { return os.Getenv("SESAME_TEST_PINS_ACTIVE") != "" }
+
+func restartChrome(dir string) error {
+	if !canLaunch() {
+		return fail("unsupported", "Chrome can only be restarted on Windows.")
+	}
+	return os.WriteFile(filepath.Join(dir, "restart-asked"), []byte(pinFlag(loadPins(dir))), 0o600)
+}
+
+func launchChrome(dir string, args []string) int { return 2 }
+
 func runQuiet(file string) error { return exec.Command(file, "--quiet").Run() }
 
 func setup(uninstall, quiet bool) int {

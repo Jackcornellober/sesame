@@ -34,6 +34,8 @@ globalThis.sesamePage ??= (() => {
     const s = getComputedStyle(el);
     return s.visibility !== 'hidden' && s.opacity !== '0' && s.display !== 'none';
   }
+  const revealed = new WeakSet(); // password boxes you typed in, which a "show password" button may turn into plain text
+  const isSecret = (el) => el.type === 'password' || revealed.has(el);
   const usable = (el) => visible(el) && !el.disabled && !el.readOnly;
   const isText = (el) => /^(text|email|tel|number|)$/.test(el.type);
   const hints = (el) => `${el.name} ${el.id} ${el.placeholder ?? ''} ${el.getAttribute('aria-label') ?? ''} ${el.labels?.[0]?.innerText ?? ''}`;
@@ -97,16 +99,18 @@ globalThis.sesamePage ??= (() => {
    * sure=false means it might be a login: offer, but don't act.
    */
   function look() {
-    const passwords = all('input[type=password]').filter(usable);
+    const passwords = all('input').filter((i) => isSecret(i) && usable(i));
     if (passwords.length) {
       const groups = new Map();
       for (const p of passwords) { const k = p.form ?? p.getRootNode(); groups.set(k, [...(groups.get(k) ?? []), p]); }
       for (const [, g] of groups) {
-        if (g.length !== 1 || /new-password/.test(g[0].autocomplete)) continue;
+        if (g.length !== 1) continue;
         const [pw] = g;
         const texts = [...(pw.form ?? pw.getRootNode()).querySelectorAll('input,textarea')].filter((i) => (isText(i) || i.type === 'textarea') && visible(i));
         if (texts.length > 2) continue;
         const button = buttonFor(pw);
+        // Some login pages, Yealink's among them, say "new password" just to keep browsers from filling. Believe the button.
+        if (/new-password/.test(pw.autocomplete) && !(button && LOGIN.test(caption(button)))) continue;
         const says = saysLogin(pw, button);
         if (signedIn() || (!says && texts.length > 1)) continue;
         return { step: 'password', sure: says, pw, user: usernameFor(pw), button };
@@ -212,5 +216,5 @@ globalThis.sesamePage ??= (() => {
     return true;
   }
 
-  return { all, look, failed, visible, clean, usernameFor, fill, fillKey, wipe, sendsTo, caption, LOGOUT, LOGIN, NOT, signedIn, isText, buttonFor };
+  return { all, look, revealed, isSecret, failed, visible, clean, usernameFor, fill, fillKey, wipe, sendsTo, caption, LOGOUT, LOGIN, NOT, signedIn, isText, buttonFor };
 })();

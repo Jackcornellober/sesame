@@ -21,6 +21,10 @@ await Promise.all(['light', 'dark'].map(async (colorScheme) => {
   await b.add({ name: 'Example portal', sites: ['https://portal.example.com'], username: 'jack@example.com' });
   await b.add({ type: 'key', name: 'Scanner service account', username: 'CORP\\svc-scan', sites: [] });
   const p = await b.open(d.urls.yealink);
+  await cardWith(p, 'Sign in with Sesame?');
+  await sleep(500);
+  await shot(p, 'ready');
+  await (await cardWith(p, 'Sign in with Sesame?')).click('Sign in');
   await cardWith(p, 'You’re in');
   await sleep(500);
   await shot(p, 'signed-in');

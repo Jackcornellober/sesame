@@ -107,3 +107,55 @@ test('sign-in box page for sites without a login form', async () => {
   await until(async () => (await b.items()).length === 1, 'saved');
   await fresh.stop();
 });
+test('a folder password typed into a scanner is offered as a key, then fills the next scanner profile', async () => {
+  await b.add({ sites: [d.urls.brother], username: '', password: 'initpass' });
+  const p = await b.open(d.urls.brother);
+  await p.waitForSelector('#logout');
+  await p.goto(`${d.urls.brother}/scan/profile.html?idx=1`);
+  const [user, pass, again] = [await p.locator('input[type=text]').last().getAttribute('id'), ...await p.locator('#main input[type=password]').evaluateAll((l) => l.map((i) => i.id))];
+  await p.fill(`#${user}`, 'CORP\\svc-scan');
+  for (const id of [pass, again]) { await p.click(`#${id}`); await p.keyboard.type('folder pw 7'); }
+  await p.click('#main input[type=submit]');
+  const c = await cardWith(p, 'Save this as a key?');
+  await c.click('Save');
+  await cardWith(p, 'Saved as a key');
+  const key = (await b.items()).find((i) => i.type === 'key');
+  assert.equal(key.username, 'CORP\\svc-scan');
+  assert.equal((await b.call('reveal', { itemId: key.id })).password, 'folder pw 7');
+  // The scanner's own login is untouched.
+  assert.equal((await b.call('reveal', { itemId: (await b.items()).find((i) => i.type === 'site').id })).password, 'initpass');
+  await p.goto(`${d.urls.brother}/scan/profile.html?idx=2`);
+  await p.click(`#${pass}`);
+  await (await cardWith(p, 'Fill with Sesame')).click('CORP');
+  await until(() => p.inputValue(`#${again}`), 'both boxes');
+  await p.click('#main input[type=submit]');
+  await sleep(3200);
+  assert.equal(await card(p), null, 'a key that was filled in is not offered again');
+  // Typing the same one by hand is not news either. A different one for the same account is an update.
+  await p.goto(`${d.urls.brother}/scan/profile.html?idx=2`);
+  await p.fill(`#${user}`, 'CORP\\svc-scan');
+  for (const id of [pass, again]) { await p.click(`#${id}`); await p.keyboard.type('folder pw 8'); }
+  await p.click('#main input[type=submit]');
+  await (await cardWith(p, 'Update the password?')).click('Update');
+  await until(async () => (await b.call('reveal', { itemId: key.id })).password === 'folder pw 8', 'the update');
+  assert.equal((await b.items()).filter((i) => i.type === 'key').length, 1);
+});
+test('no key is offered for the device’s own login password, nor on a site that isn’t saved', async () => {
+  await b.add({ sites: [d.urls.brother], username: '', password: 'initpass' });
+  const p = await b.open(d.urls.brother);
+  await p.waitForSelector('#logout');
+  await p.goto(`${d.urls.brother}/scan/profile.html?idx=1`);
+  const ids = await p.locator('#main input[type=password]').evaluateAll((l) => l.map((i) => i.id));
+  for (const id of ids) { await p.click(`#${id}`); await p.keyboard.type('initpass'); }
+  await p.click('#main input[type=submit]');
+  await sleep(3300);
+  assert.equal(await card(p), null);
+  const q = await b.open(`${s.url.settings}/login`);
+  await typeLogin(q, 'jack', PASSWORD);
+  await (await cardWith(q, 'Save this login?')).click('Not now');
+  await q.goto(`${s.url.settings}/settings`);
+  for (const id of ['smbpass', 'smbpass2']) { await q.click(`#${id}`); await q.keyboard.type('some pw 1'); }
+  await q.click('button[type=submit]');
+  await sleep(3300);
+  assert.equal(await card(q), null);
+});

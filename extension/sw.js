@@ -1,7 +1,8 @@
 import { ask } from './lib/helper.js';
 import { covers, hostOf, kinds, originOf } from './lib/sites.js';
 import { clearFailed, db, hasFailed, itemsFor, learn, note, ready, refresh, save, setFailed, setInside, vault } from './lib/state.js';
-import { api } from './lib/api.js';
+import { api, certs, rememberKey } from './lib/api.js';
+import { restart } from './lib/restart.js';
 import { checkUpdate, dueForCheck } from './lib/update.js';
 
 const tabs = new Map(); // tabId -> what is going on there
@@ -16,6 +17,25 @@ async function show(tabId, view, frameId = 0) {
   await toFrame(tabId, frameId, { type: 'ui', view });
 }
 
+// ---- what the page is loading -------------------------------------------------------------------------------
+
+const ANY = { urls: ['http://*/*', 'https://*/*'] };
+chrome.webRequest.onBeforeRequest.addListener((d) => {
+  if (d.tabId < 0) return;
+  const t = tab(d.tabId);
+  t.asked = Date.now();
+  if (d.type === 'xmlhttprequest') { (t.loading ??= new Set()).add(d.requestId); t.net = Date.now(); }
+}, ANY);
+const loaded = (d) => { const t = tabs.get(d.tabId); if (t?.loading?.delete(d.requestId)) t.net = Date.now(); };
+chrome.webRequest.onCompleted.addListener(loaded, { ...ANY, types: ['xmlhttprequest'] });
+chrome.webRequest.onErrorOccurred.addListener(loaded, { ...ANY, types: ['xmlhttprequest'] });
+
+/** Waits until the page has what it asked for. Some login pages first fetch a key to encrypt the password with. */
+async function settled(t, ms = 4000) {
+  const end = Date.now() + ms;
+  while (t.net && Date.now() < end && (t.loading.size || Date.now() - t.net < 300)) await new Promise((r) => setTimeout(r, 50));
+}
+
 /** Leaving a login of yours keeps you out. Leaving a guest session, or a logout on the way to the login page, doesn't. */
 function signedOut(t, host, plainly) {
   if (plainly) t.wantsIn = null;
@@ -26,6 +46,17 @@ function signedOut(t, host, plainly) {
   t.out = { host, at: Date.now() };
   t.attempt = t.last = null;
   t.signedIn = '';
+}
+
+/**
+ * The login worked and went away, then you clicked something and it is back: that click was a logout, whatever the
+ * button looked like. Without a click in between it is the site changing its mind, as after a wrong password.
+ */
+function cameBack(a, t, m, origin) {
+  if (!a?.done || m.refused || a.origin !== origin || a.step === 'role' || !(t.touched > a.done)) return false;
+  // A page with a logout button that wasn't pressed, now asking again on the way to another page: the session ran out.
+  if (a.sawIn && m.born > a.at && wantedPage(t, origin, 0)) return false;
+  return Date.now() - a.done < RECENT || (m.born <= a.at && Date.now() - t.touched < 10000);
 }
 
 // ---- a page asks for a login --------------------------------------------------------------------------------
@@ -44,6 +75,9 @@ async function onLogin(m, sender) {
   if (frameId && hostOf(originOf(sender.tab.url)) !== hostOf(origin)) return;
   await refresh();
   if (vault.error) return;
+  // The page was replaced before anything was filled in: start over on the new one.
+  if (t.attempt && !t.attempt.sent && m.born > t.attempt.at) t.attempt = null;
+  if (cameBack(t.attempt, t, m, origin)) signedOut(t, new URL(origin).hostname);
   const { attempt: a } = t;
   const mine = a && a.origin === origin && a.step === m.step && Date.now() - a.at < RECENT && (!a.done || m.refused || Date.now() - a.done < (a.sawIn ? 1500 : RECENT));
   const leaving = t.out && t.out.host === new URL(origin).hostname && Date.now() - t.out.at < RECENT;
@@ -56,12 +90,27 @@ async function onLogin(m, sender) {
   // Picking Administrator can't be refused. Seeing the choice again means someone pressed Cancel, so leave it.
   if (mine && m.step === 'role' && !leaving) { t.attempt = null; return show(tabId, { is: 'none' }, frameId); }
   if (mine && !leaving && (m.refused || m.born > a.at || a.done)) {
+    if (!m.refused) {
+      // App pages can show their login for a moment before they notice that you are in.
+      if (a.judging) return;
+      a.judging = true;
+      await settled(t);
+      const s = await toFrame(tabId, frameId, { type: 'state' }, sender.documentId);
+      a.judging = false;
+      if (t.attempt !== a || s?.step !== m.step) return;
+    }
+    const silent = m.stuck && (t.asked ?? 0) < a.at;
     const item = list.find((i) => i.id === a.itemId);
     t.attempt = null;
+    // The page sent nothing at all, so nobody has turned the password down.
+    if (item && silent) {
+      note('stuck', item, origin);
+      return offer({ ...base, list, reason: 'stuck', item });
+    }
     if (item) {
       setFailed(item.id, origin);
       note('refused', item, origin);
-      return offer({ ...base, list, reason: m.step === 'code' ? 'code' : 'refused', item });
+      return offer({ ...base, list, reason: m.step === 'code' ? 'code' : m.stuck ? 'unsure' : 'refused', item });
     }
   }
   if (m.step === 'role' && !leaving && a?.origin === origin) {
@@ -87,23 +136,26 @@ async function onLogin(m, sender) {
     const item = last ?? (list.length === 1 ? list[0] : null);
     // A box merely called "code" could be a coupon. It counts right after a password, before you are in.
     if (!m.sure && (!a || a.done)) return;
+    if (item?.hasTotp && db.prefs.ask && !last) return offer({ ...base, list: [item], reason: 'ready' });
     if (item?.hasTotp) await enter({ ...base, item });
     return;
   }
   const able = list.filter((i) => i.hasPassword);
   if (!able.length) return;
-  if (leaving) return offer({ ...base, list: able, reason: 'signed_out' });
+  if (leaving && !db.prefs.ask) return offer({ ...base, list: able, reason: 'signed_out' });
   // Someone is typing here already: don't take over.
   if (t.typed) return;
   // On a two-step login, the name you typed first decides whose password belongs here.
   const named = m.step === 'password' && t.typedUser?.origin === origin && Date.now() - t.typedUser.at < 120000 ? t.typedUser.username.toLowerCase() : '';
   const item = forced ?? (named ? able.find((i) => i.username.toLowerCase() === named) : last ?? (able.length === 1 || able[0].primary ? able[0] : null));
   if (named && !item) return;
-  if (!item) return offer({ ...base, list: able, reason: 'several' });
-  if (m.step === 'role' && !forced && item.username && !/admin/i.test(item.username)) return;
-  if (hasFailed(item.id, origin)) return offer({ ...base, list: able, reason: 'refused', item });
+  if (!item && !db.prefs.ask) return offer({ ...base, list: able, reason: 'several' });
+  if (m.step === 'role' && !forced && item?.username && !/admin/i.test(item.username)) return;
+  if (item && hasFailed(item.id, origin)) return offer({ ...base, list: able, reason: 'before', item });
   // The password page right after a username page needs no further proof that it is a login.
   const following = last && /^(username|role)$/.test(a?.step) && a.origin === origin;
+  // One click covers the whole login, however many pages it takes.
+  if (db.prefs.ask && !forced && (leaving || !following)) return offer({ ...base, list: named ? [item] : able, reason: 'ready' });
   if (!forced && (!item.auto || !(m.sure || following))) return offer({ ...base, list: able, reason: 'ask' });
   // Signing in works but the page keeps coming back: stop going round in circles.
   t.rounds = (t.rounds ?? []).filter((x) => Date.now() - x < 60000);
@@ -111,20 +163,22 @@ async function onLogin(m, sender) {
   t.rounds.push(Date.now());
   const other = () => [...tabs.values()].some((x) => x !== t && x.attempt && !x.attempt.done && x.attempt.itemId === item.id && x.attempt.origin === origin && Date.now() - x.attempt.at < RECENT);
   while (other()) await new Promise((r) => setTimeout(r, 100));
-  if (hasFailed(item.id, origin)) return offer({ ...base, list: able, reason: 'refused', item });
+  if (hasFailed(item.id, origin)) return offer({ ...base, list: able, reason: 'before', item });
   await enter({ ...base, item });
 }
 
-async function enter({ doc, tabId, frameId, origin, step, item, title, kind, anywhere = false }) {
+async function enter({ doc, tabId, frameId, origin, step, item, title, kind, wanted, anywhere = false }) {
   const t = tab(tabId);
   const again = t.attempt && !t.attempt.done && t.attempt.itemId === item.id && t.attempt.origin === origin;
-  t.attempt = { itemId: item.id, origin, step, frameId, at: Date.now(), wanted: again ? t.attempt.wanted : wantedPage(t, origin, frameId) };
+  t.attempt = { itemId: item.id, origin, step, frameId, at: Date.now(), wanted: again ? t.attempt.wanted : wanted ?? wantedPage(t, origin, frameId) };
   t.last = { itemId: item.id, at: Date.now() };
   t.out = t.typedUser = null;
   t.ask = null;
   const { attempt } = t;
   learn(origin, { title, kind, name: item.sites.length === 1 ? item.name : '' });
   show(tabId, { is: 'working', name: nameFor(item, origin) }, frameId);
+  await settled(t);
+  if (t.attempt !== attempt) return undefined;
   let secret;
   try {
     if (step === 'code') {
@@ -138,6 +192,8 @@ async function enter({ doc, tabId, frameId, origin, step, item, title, kind, any
     t.attempt = null;
     return show(tabId, { is: 'note', title: 'Couldn’t sign in', text: e.message }, frameId);
   }
+  attempt.at = Date.now();
+  attempt.sent = true;
   const r = await toFrame(tabId, frameId, { type: 'fill', step, username: secret.username, password: secret.password, code: secret.code, formTo: item.formTo, anywhere }, doc);
   // No answer usually means the page moved on because the sign-in was sent.
   if (r?.error && t.attempt === attempt) {
@@ -159,7 +215,9 @@ function wantedPage(t, origin, frameId) {
 
 function offer({ doc, tabId, frameId, origin, step, title, kind, list, reason, item, to }) {
   const t = tab(tabId);
-  t.ask = { doc, token: crypto.randomUUID(), frameId, origin, step, title, kind, to, is: 'login' };
+  if (reason === 'ready' && (t.waved === doc || (t.ask?.reason === 'ready' && t.ask.doc === doc && t.ask.step === step))) return undefined;
+  // The page you were heading for is noted now, as the click can come much later.
+  t.ask = { doc, token: crypto.randomUUID(), frameId, origin, step, title, kind, to, reason, is: 'login', wanted: t.attempt?.wanted || wantedPage(t, origin, frameId) };
   const name = item ? nameFor(item, origin) : db.siteInfo[origin]?.name || (list.length === 1 ? list[0].name : hostOf(origin));
   return show(tabId, { is: 'ask', token: t.ask.token, reason, name, to: to ? hostOf(to) : '', choices: list.filter((i) => step === 'code' || i.hasPassword).slice(0, 6).map(choice) }, frameId);
 }
@@ -180,7 +238,7 @@ async function onAnswer(m, sender) {
   const tabId = sender.tab.id, t = tab(tabId), q = t.ask;
   if (!q || q.token !== m.token) return { error: 'This card is out of date. Reload the page.' };
   t.ask = null;
-  if (m.action === 'close') { if (q.is === 'suggest') t.declined = q.origin; return {}; }
+  if (m.action === 'close') { if (q.is === 'suggest') t.declined = q.origin; if (q.reason === 'ready') t.waved = q.doc; return {}; }
   if (q.is === 'save') return saveTyped(tabId, q, m);
   await refresh();
   let item = vault.items.find((i) => i.id === m.itemId);
@@ -204,6 +262,7 @@ async function onClear(m, sender) {
     a.sawIn = m.in;
     t.signedIn = a.origin;
     setInside(a.origin);
+    rememberKey(a.origin, vault.items.find((i) => i.id === a.itemId));
     const item = vault.items.find((i) => i.id === a.itemId);
     if (item) {
       clearFailed(item.id, a.origin);
@@ -244,6 +303,7 @@ function onTyped(m, sender) {
   if (sender.frameId && hostOf(originOf(sender.tab.url)) !== hostOf(origin)) return;
   const username = m.username || (t.typedUser && Date.now() - t.typedUser.at < 120000 && related(t.typedUser.origin, origin) ? t.typedUser.username : '');
   t.attempt = null;
+  if (t.ask) show(tabId, { is: 'none' }, sender.frameId);
   t.ask = null;
   const c = t.typed = { at: Date.now(), kind: m.kind, step: 'password', origin, frameId: sender.frameId, username, password: m.password, formTo: m.formTo, title: m.title, device: m.device };
   // Change-password pages rarely go away afterwards, so look for a complaint instead.
@@ -258,7 +318,27 @@ function onTyped(m, sender) {
   setTimeout(() => { if (t.typed === c) t.typed = null; }, 120000);
 }
 
+/** A password typed into a device's settings, such as a scanner's folder account: offer to keep it as a key. */
+async function offerKey(tabId, c) {
+  if (db.prefs.paused || !kinds.isLocal(new URL(c.origin).hostname)) return;
+  await refresh();
+  // Only on devices you have saved, and never the device's own login typed somewhere else.
+  if (vault.error || !itemsFor(c.origin).length) return;
+  for (const i of itemsFor(c.origin)) if ((await ask('match', { site: c.origin, username: i.username, password: c.password }).catch(() => null))?.status === 'known') return;
+  const keys = vault.items.filter((i) => i.type === 'key' && i.hasPassword), same = (i) => i.username.toLowerCase() === c.username.toLowerCase();
+  let old = null;
+  for (const k of keys) {
+    const known = (await ask('reveal', { itemId: k.id }).catch(() => null))?.password === c.password;
+    if (known && (same(k) || !c.username)) return;
+    if (!known && c.username && same(k)) old = k;
+  }
+  const view = { is: 'save', key: true, token: crypto.randomUUID(), update: !!old, name: old?.name ?? (c.username || 'Network folder password'), username: c.username, shared: 0, local: true, host: hostOf(c.origin) };
+  tab(tabId).ask = { ...c, kind: 'key', is: 'save', at: Date.now(), itemId: old?.id, token: view.token, view };
+  show(tabId, view, c.frameId);
+}
+
 async function offerSave(tabId, c, landed = '') {
+  if (c.kind === 'key') return offerKey(tabId, c);
   if (c.kind === 'login') setInside(c.origin);
   if (db.prefs.never.includes(c.origin)) return;
   await refresh();
@@ -266,13 +346,13 @@ async function offerSave(tabId, c, landed = '') {
   let { username } = c;
   const saved = itemsFor(c.origin);
   // Another account's password being set on a site you are signed in to is not that site's own.
-  if (c.kind !== 'login' && username && saved.length && !saved.some((i) => i.username.toLowerCase() === username.toLowerCase())) return;
+  if (c.kind !== 'login' && username && saved.length && !saved.some((i) => i.username.toLowerCase() === username.toLowerCase())) return offerKey(tabId, c);
   if (!username && c.kind !== 'login') username = (saved.find((i) => i.id === tab(tabId).last?.itemId) ?? (saved.length === 1 ? saved[0] : null))?.username ?? '';
   const r = await ask('match', { site: c.origin, username, password: c.password }).catch(() => null);
   if (!r) return;
   if (r.status === 'known') {
     const item = vault.items.find((i) => i.id === r.itemId);
-    if (item) { clearFailed(item.id, c.origin); learn(c.origin, { title: c.title, kind: c.device }); }
+    if (item) { clearFailed(item.id, c.origin); learn(c.origin, { title: c.title, kind: c.device }); rememberKey(c.origin, item); }
     return;
   }
   const item = vault.items.find((i) => i.id === r.itemId);
@@ -300,10 +380,11 @@ async function saveTyped(tabId, q, m) {
   if (m.action === 'never') { db.prefs.never.push(q.origin); await save('prefs'); return {}; }
   try {
     const formTo = q.formTo && q.formTo !== q.origin ? [q.formTo] : [];
-    const fields = q.itemId ? { id: q.itemId, password: q.password } : { type: 'site', name: m.name?.trim() || q.view.name, kind: q.device, username: (m.username ?? q.username).trim(), password: q.password, sites: [q.origin], formTo, auto: true, note: '' };
+    const fields = q.itemId ? { id: q.itemId, password: q.password } : q.kind === 'key' ? { type: 'key', name: m.name?.trim() || q.view.name, username: (m.username ?? q.username).trim(), password: q.password, sites: [], note: '' } : { type: 'site', name: m.name?.trim() || q.view.name, kind: q.device, username: (m.username ?? q.username).trim(), password: q.password, sites: [q.origin], formTo, auto: true, note: '' };
     const { item } = await ask('put', { item: fields });
     clearFailed(item.id);
-    learn(q.origin, { title: q.title, kind: q.device, name: item.sites.length === 1 ? item.name : '' });
+    if (q.kind !== 'key') rememberKey(q.origin, item);
+    if (q.kind !== 'key') learn(q.origin, { title: q.title, kind: q.device, name: item.sites.length === 1 ? item.name : '' });
     note(q.itemId ? 'updated' : 'saved', item, q.origin);
     await refresh();
     return { ok: true };
@@ -349,9 +430,24 @@ chrome.webNavigation.onCommitted.addListener((d) => {
     t.sent = d.transitionType === 'link' && t.signedIn && t.signedIn === originOf(t.here) && t.here !== d.url ? { from: t.here, at: Date.now() } : null;
   }
   t.here = d.url;
+  t.net = 0;
+  t.loading?.clear();
   if (t.declined && originOf(d.url) !== t.declined) t.declined = '';
   if (/\/(log|sign)-?(out|off)\b/i.test(d.url)) signedOut(t, new URL(d.url).hostname);
 });
+
+// ---- certificate warnings -----------------------------------------------------------------------------------
+
+// Chrome lets nobody touch its warning page. For a device whose key Sesame remembers, the warning only shows when Chrome
+// wasn't started with the keys, so say that, with a button that restarts it.
+const warned = new Map(); // tabId -> when you asked to see Chrome's own warning
+chrome.webNavigation.onErrorOccurred.addListener(async (d) => {
+  if (d.frameId || !/ERR_CERT_/.test(d.error) || Date.now() - (warned.get(d.tabId) ?? 0) < 60000) return;
+  const origin = originOf(d.url), c = await certs();
+  if (!c.canLaunch || c.active || !c.pins.some((p) => p.site === origin)) return;
+  chrome.tabs.update(d.tabId, { url: `${chrome.runtime.getURL('app/index.html')}#cert=${encodeURIComponent(d.url)}` }).catch(() => {});
+});
+chrome.tabs.onRemoved.addListener((id) => warned.delete(id));
 
 // ---- sites that use the browser's own password box ----------------------------------------------------------
 
@@ -394,7 +490,7 @@ async function onAuth(d) {
   }
   const list = itemsFor(origin).filter((i) => i.hasPassword);
   const item = list.length === 1 || list[0]?.primary ? list[0] : null;
-  if (item && item.auto && !hasFailed(item.id, origin) && !db.prefs.paused) {
+  if (item && item.auto && !db.prefs.ask && !hasFailed(item.id, origin) && !db.prefs.paused) {
     const key = `${item.id}|${origin}`;
     while (flying.has(key)) await flying.get(key).wait;
     if (hasFailed(item.id, origin)) return main ? (openDoor(d, 'refused'), { cancel: true }) : { cancel: true };
@@ -407,7 +503,7 @@ async function onAuth(d) {
     } catch { flying.delete(key); resolve(); return {}; }
   }
   if (!main) return {};
-  if (db.prefs.never.includes(origin) || (db.prefs.paused && !list.length)) return {};
+  if (!list.length && (db.prefs.never.includes(origin) || db.prefs.paused)) return {};
   openDoor(d, item && hasFailed(item.id, origin) ? 'refused' : 'new');
   return { cancel: true };
 }
@@ -459,6 +555,7 @@ const fromPage = {
   typed_user: (m, s) => { tab(s.tab.id).typedUser = { username: m.username, origin: originOf(s.url), at: Date.now() }; },
   signed_out: (m, s) => signedOut(tab(s.tab.id), new URL(s.url).hostname, m.plainly),
   wants_in: (m, s) => { const t = tab(s.tab.id); t.wantsIn = { host: new URL(s.url).hostname, at: Date.now() }; t.out = null; },
+  touched: (m, s) => { tab(s.tab.id).touched = Date.now(); },
   press: (m, s) => chrome.scripting.executeScript({
     target: { tabId: s.tab.id, frameIds: [s.frameId] }, world: 'MAIN',
     func: () => { const e = document.querySelector('[data-sesame-press]'); e?.removeAttribute('data-sesame-press'); e?.click(); },
@@ -467,6 +564,7 @@ const fromPage = {
 const fromOurs = {
   ...api,
   door_submit: doorSubmit,
+  cert_pass: (m, sender) => { warned.set(sender.tab.id, Date.now()); return { ok: true }; },
   door_bypass: ({ url }) => { bypass.add(originOf(url)); return { ok: true }; },
   here: async ({ tabId, url }) => ({ state: tabs.get(tabId)?.attempt?.done ? 'in' : '', items: itemsFor(originOf(url)).map((i) => i.id) }),
   sign_in_here: async ({ tabId, itemId }) => {
@@ -517,17 +615,11 @@ async function quiet() {
   return !mine.some((t) => t?.active);
 }
 
-/** A newer version is on disk: load it. Once per version, so a bad copy can't loop. */
+/** A newer version is on disk: load it. */
 async function reload(anyway = false) {
   const { installed } = await ask('hello');
   if (!installed || installed === chrome.runtime.getManifest().version) return false;
-  const { reloadedFor } = await chrome.storage.local.get('reloadedFor');
-  if (reloadedFor === installed || !(anyway || await quiet())) return false;
-  // Reloading closes our own tabs, so they are opened again afterwards.
-  const own = await chrome.tabs.query({ url: `${chrome.runtime.getURL('')}*` });
-  await chrome.storage.local.set({ reloadedFor: installed, reopen: own.map((t) => ({ url: t.url, active: t.active })) });
-  chrome.runtime.reload();
-  return true;
+  return (anyway || await quiet()) && restart(installed, anyway);
 }
 
 let ticking = false;

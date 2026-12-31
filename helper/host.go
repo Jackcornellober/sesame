@@ -111,6 +111,7 @@ func run(s store, op string, raw []byte) (res reply, err error) {
 		Item       *change      `json:"item"`
 		Items      []importItem `json:"items"`
 		Release    string       `json:"release"`
+		Sites      []string     `json:"sites"`
 	}
 	if json.Unmarshal(raw, &q) != nil {
 		return nil, fail("bad_request", "A field in that request has the wrong type.")
@@ -140,6 +141,14 @@ func run(s store, op string, raw []byte) (res reply, err error) {
 		return s.backup(q.Passphrase, time.Now())
 	case "update":
 		return s.update(q.Release, q.Data)
+	case "pin":
+		return s.pin(q.Site)
+	case "unpin":
+		return s.unpin(q.Sites)
+	case "pins":
+		return s.pins()
+	case "chrome":
+		return reply{}, restartChrome(s.dir)
 	case "restore":
 		return s.restore(q.Data, q.Passphrase)
 	}

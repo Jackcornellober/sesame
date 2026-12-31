@@ -9,9 +9,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -483,4 +486,47 @@ func TestUpdate(t *testing.T) {
 		t.Fatal("the download was left behind")
 	}
 	refused(t, s, "bad_update", "update", try(sign("1.9.0", program("1.9.0"), priv), program("1.9.0"))) // older than what an earlier update put here
+}
+
+func TestPins(t *testing.T) {
+	s := store{t.TempDir()}
+	serve := func() (string, string) {
+		srv := httptest.NewTLSServer(http.NotFoundHandler())
+		t.Cleanup(srv.Close)
+		sum := sha256.Sum256(srv.Certificate().RawSubjectPublicKeyInfo)
+		return srv.URL, base64.StdEncoding.EncodeToString(sum[:])
+	}
+	site, key := serve()
+	if r := good(t, s, "pin", obj{"site": site + "/login?x=1"}); r["status"] != "new" || r["site"] != site {
+		t.Fatalf("first pin: %v", r)
+	}
+	if r := good(t, s, "pin", obj{"site": site}); r["status"] != "same" {
+		t.Fatalf("second pin: %v", r)
+	}
+	list := good(t, s, "pins", nil)["pins"].([]any)
+	if len(list) != 1 || list[0].(obj)["spki"] != key || list[0].(obj)["site"] != site {
+		t.Fatalf("pins: %v", list)
+	}
+	// Public sites, plain http and devices that don't answer are never remembered.
+	refused(t, s, "not_local", "pin", obj{"site": "https://example.com"})
+	refused(t, s, "not_local", "pin", obj{"site": "https://8.8.8.8"})
+	refused(t, s, "bad_request", "pin", obj{"site": "http://10.1.2.3"})
+	refused(t, s, "unreachable", "pin", obj{"site": "https://127.0.0.1:1"})
+	for host, want := range map[string]bool{"10.0.2.9": true, "192.168.1.1": true, "172.20.0.1": true, "172.32.0.1": false, "printer": true, "nas.local": true, "example.com": false, "1.1.1.1": false, "": false} {
+		if localHost(host) != want {
+			t.Errorf("localHost(%q) = %v", host, !want)
+		}
+	}
+	other, key2 := serve()
+	good(t, s, "pin", obj{"site": other})
+	keys := []string{key, key2}
+	slices.Sort(keys)
+	keys = slices.Compact(keys) // two devices can share a key, and Chrome wants each once
+	if got := pinFlag(loadPins(s.dir)); got != strings.Join(keys, ",") {
+		t.Fatalf("flag %q", got)
+	}
+	good(t, s, "unpin", obj{"sites": []string{site}})
+	if got := pinFlag(loadPins(s.dir)); got != key2 {
+		t.Fatalf("after unpin %q", got)
+	}
 }

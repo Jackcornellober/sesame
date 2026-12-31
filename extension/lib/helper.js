@@ -21,10 +21,20 @@ function open() {
   return port;
 }
 
+/** A helper that has hung is dropped, so the next request starts a new one instead of waiting forever. */
+function hung(id) {
+  if (!waiting.has(id)) return;
+  port?.disconnect();
+  port = null;
+  for (const w of waiting.values()) w.reject(Object.assign(new Error('The Windows helper didn’t answer. Try again.'), { code: 'helper_stopped' }));
+  waiting.clear();
+}
+
 export function ask(op, args = {}) {
   return new Promise((resolve, reject) => {
-    const id = next++;
-    waiting.set(id, { resolve, reject });
-    try { open().postMessage({ ...args, id, op }); } catch (e) { waiting.delete(id); reject(e); }
+    const id = next++, timer = setTimeout(hung, op === 'update' ? 180000 : 30000, id);
+    const end = (f) => (x) => { clearTimeout(timer); f(x); };
+    waiting.set(id, { resolve: end(resolve), reject: end(reject) });
+    try { open().postMessage({ ...args, id, op }); } catch (e) { waiting.delete(id); clearTimeout(timer); reject(e); }
   });
 }

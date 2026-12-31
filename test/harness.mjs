@@ -20,7 +20,7 @@ export async function until(fn, what = 'condition', ms = 8000) {
   }
 }
 
-export async function browser({ colorScheme = 'light', updates = 'http://127.0.0.1:9/', updateKey = '' } = {}) {
+export async function browser({ colorScheme = 'light', updates = 'http://127.0.0.1:9/', spare = 'http://127.0.0.1:9/', updateKey = '', args = [], env = {} } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'sesame-'));
   const host = join(dir, 'host'), home = join(dir, 'home'), hosts = join(dir, 'profile/NativeMessagingHosts');
   mkdirSync(hosts, { recursive: true });
@@ -28,14 +28,14 @@ export async function browser({ colorScheme = 'light', updates = 'http://127.0.0
   cpSync(join(ROOT, 'extension'), join(dir, 'ext'), { recursive: true });
   // Tests never ask the real update server.
   const update = join(dir, 'ext/lib/update.js');
-  writeFileSync(update, readFileSync(update, 'utf8').replace(/const SOURCE = '[^']+'/, `const SOURCE = '${updates}'`));
+  writeFileSync(update, readFileSync(update, 'utf8').replace(/const API = '[^']+'/, `const API = '${updates}'`).replace(/const RAW = '[^']+'/, `const RAW = '${spare}'`));
   if (!existsSync(join(ROOT, 'helper/embed/extension'))) mkdirSync(join(ROOT, 'helper/embed/extension'), { recursive: true });
   execFileSync('go', ['build', '-o', host, '.'], { cwd: join(ROOT, 'helper'), stdio: 'inherit' });
   writeFileSync(join(hosts, 'com.sesame.helper.json'), JSON.stringify({ name: 'com.sesame.helper', description: 'Sesame', path: host, type: 'stdio', allowed_origins: [`chrome-extension://${ID}/`] }));
   const context = await chromium.launchPersistentContext(join(dir, 'profile'), {
     executablePath: process.env.CHROME ?? '/usr/bin/google-chrome', headless: false, colorScheme, viewport: { width: 1100, height: 720 },
-    env: { ...process.env, SESAME_HOME: home, SESAME_UPDATE_KEY: updateKey, SESAME_TEST_EXT: join(dir, 'ext') },
-    args: ['--headless=new', `--load-extension=${join(dir, 'ext')}`, `--disable-extensions-except=${join(dir, 'ext')}`],
+    env: { ...process.env, SESAME_HOME: home, SESAME_UPDATE_KEY: updateKey, SESAME_TEST_EXT: join(dir, 'ext'), SESAME_TEST_CAN_LAUNCH: '1', ...env },
+    args: ['--headless=new', `--load-extension=${join(dir, 'ext')}`, `--disable-extensions-except=${join(dir, 'ext')}`, ...args],
   });
   if (!context.serviceWorkers().length) await context.waitForEvent('serviceworker', { timeout: 15000 });
   const own = await until(() => context.pages().find((p) => p.url().includes('app/index.html')), 'the welcome page');
@@ -43,7 +43,7 @@ export async function browser({ colorScheme = 'light', updates = 'http://127.0.0
   return {
     context, own, call, home, ext: join(dir, 'ext'),
     add: async (item) => (await call('put', { item: { type: 'site', name: 'Test', username: 'jack', password: 'correct horse 1', ...item } })).item,
-    clear: async () => { const { items } = await call('all'); await call('remove', { ids: items.map((i) => i.id) }); await call('prefs', { set: { paused: false, never: [], returnTo: true } }); await own.evaluate(() => chrome.storage.local.set({ siteInfo: {} })); },
+    clear: async () => { const { items } = await call('all'); await call('remove', { ids: items.map((i) => i.id) }); await call('prefs', { set: { paused: false, ask: false, never: [], returnTo: true } }); await own.evaluate(() => chrome.storage.local.set({ siteInfo: {} })); },
     items: async () => (await call('all')).items,
     open: async (url) => { const p = await context.newPage(); await p.goto(url, { waitUntil: 'commit' }).catch(() => {}); return p; },
     close: async () => { await context.close(); rmSync(dir, { recursive: true, force: true }); },

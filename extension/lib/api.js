@@ -4,6 +4,17 @@ import { hostOf, kinds, originOf } from './sites.js';
 import { checkUpdate } from './update.js';
 import { DEFAULTS, clearFailed, db, note, refresh, save, vault } from './state.js';
 
+/** Devices on your network whose certificate Chrome doesn't know: https, and not a public site. */
+export const hasOwnCert = (origin) => origin.startsWith('https://') && kinds.isLocal(new URL(origin).hostname);
+/** Remembers the key a device shows now, so Chrome can skip its certificate warning. */
+export async function rememberKey(origin, item) {
+  if (!hasOwnCert(origin)) return null;
+  const r = await ask('pin', { site: origin }).catch(() => null);
+  if (r?.status === 'changed') note('cert', item, origin);
+  return r?.status ?? null;
+}
+export const certs = () => ask('pins').catch(() => ({ pins: [], active: false, canLaunch: false }));
+
 const errors = new Map(); // address -> Chrome's reason, from our own checks
 chrome.webRequest.onErrorOccurred.addListener((d) => { if (d.initiator === location.origin) errors.set(originOf(d.url), d.error); }, { urls: ['http://*/*', 'https://*/*'] });
 
@@ -28,7 +39,7 @@ export const api = {
   check_update: checkUpdate,
   async all() {
     await refresh();
-    return { items: vault.items, error: vault.error, code: vault.code, prefs: db.prefs, failed: db.failed, siteInfo: db.siteInfo, update: db.update, log: db.log, total: db.total, version: chrome.runtime.getManifest().version };
+    return { items: vault.items, error: vault.error, code: vault.code, prefs: db.prefs, failed: db.failed, siteInfo: db.siteInfo, update: db.update, certs: await certs(), log: db.log, total: db.total, version: chrome.runtime.getManifest().version };
   },
   search({ text }) {
     const words = text.toLowerCase().split(/\s+/).filter(Boolean);
@@ -50,8 +61,18 @@ export const api = {
     ids.forEach((id) => clearFailed(id));
     for (const s of gone.flatMap((i) => i.sites)) if (!rest.some((i) => i.sites.includes(s))) delete db.siteInfo[s];
     await save('siteInfo');
+    const left = gone.flatMap((i) => i.sites).filter((s) => !rest.some((i) => i.sites.includes(s)));
+    if (left.length) await ask('unpin', { sites: left }).catch(() => {});
     return r;
   },
+  /** Remembers the key of every saved device at once. */
+  async pin_all() {
+    await refresh();
+    const sites = [...new Set(vault.items.filter((i) => i.type === 'site').flatMap((i) => i.sites))].filter(hasOwnCert);
+    const got = await Promise.all(sites.map((s) => rememberKey(s, vault.items.find((i) => i.sites.includes(s)))));
+    return { added: got.filter((g) => g === 'new' || g === 'changed').length, missed: got.filter((g) => !g).length, of: sites.length };
+  },
+  restart_chrome: () => ask('chrome'),
   reveal: ({ itemId }) => ask('reveal', { itemId }),
   import: ({ items }) => bulk(() => ask('import', { items })),
   backup: ({ passphrase }) => ask('backup', { passphrase }),

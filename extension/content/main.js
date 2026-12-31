@@ -63,7 +63,7 @@
       filledAt = Date.now();
       const mine = filledAt, step = m.step;
       // Still the same form a good while later, without a word: count it as not working.
-      setTimeout(() => { if (alive() && !leaving && filledAt === mine && page.look().step === step) { filledAt = 0; send({ type: 'login', step, sure: true, refused: true, title: document.title, kind: '', born }); } }, 12000);
+      setTimeout(() => { if (alive() && !leaving && filledAt === mine && page.look().step === step) { filledAt = 0; send({ type: 'login', step, sure: true, refused: true, stuck: true, title: document.title, kind: '', born }); } }, 12000);
     }
     soon(300);
     return r;
@@ -79,10 +79,12 @@
 
   // ---- noticing a login you type yourself ---------------------------------------------------------------
   // Only real key presses and clicks count, never events a page makes up, nor our own.
+  let touchedAt = 0;
+  const touch = () => { if (Date.now() - touchedAt > 500) { touchedAt = Date.now(); send({ type: 'touched' }); } };
   let gesture = 0, sentKey = '', keyed = '';
   function capture(from) {
     const near = from?.closest?.('form') ?? from?.form ?? null;
-    let boxes = page.all('input').filter((i) => (i.type === 'password' || seen.has(i)) && i.value && page.visible(i));
+    let boxes = page.all('input').filter((i) => page.isSecret(i) && i.value && page.visible(i));
     if (near && boxes.some((b) => b.form === near)) boxes = boxes.filter((b) => b.form === near);
     if (!boxes.length) {
       const now = page.look();
@@ -98,15 +100,18 @@
       else if (!c && a.value === b.value) {
         pw = a;
         // Two equal boxes are a new password for this site only if the page is about its password.
-        kind = /pass|security|sign-?up|regist|account/i.test(`${location.pathname} ${document.title} ${page.all('h1,h2,h3,legend').filter(page.visible).map((h) => h.innerText).join(' ')}`) ? 'new' : '';
-        if (!kind) return;
+        // Otherwise it is a password for something else, like the account a scanner saves to a folder with: a key.
+        kind = /pass|security|sign-?up|regist|account/i.test(`${location.pathname} ${document.title} ${page.all('h1,h2,h3,legend').filter(page.visible).map((h) => h.innerText).join(' ')}`) ? 'new' : 'key';
       } else return;
     } else {
       const scope = pw.form ?? document;
-      if ([...scope.querySelectorAll('input,textarea')].filter((i) => (page.isText(i) || i.type === 'textarea') && page.visible(i)).length > 3) return;
-      if (page.look().step !== 'password') return;
-      if (from !== pw && from instanceof Element && from.localName !== 'form' && page.NOT.test(page.caption(from))) return;
+      if (page.look().step !== 'password') kind = 'key';
+      else if ([...scope.querySelectorAll('input,textarea')].filter((i) => (page.isText(i) || i.type === 'textarea') && page.visible(i)).length > 3) return;
     }
+    const button = from !== pw && from instanceof Element && from.localName !== 'form';
+    if (button && kind !== 'change' && kind !== 'new' && page.NOT.test(page.caption(from))) return;
+    // A key counts only when you typed it yourself and sent the form it is in.
+    if (kind === 'key' && (!page.revealed.has(pw) || (pw.form && from instanceof Element && from.closest('form') !== pw.form))) return;
     const username = (page.usernameFor(pw)?.value ?? '').trim();
     const key = `${username}\n${pw.value}\n${Math.floor(Date.now() / 1500)}`;
     if (key === sentKey) return;
@@ -116,21 +121,29 @@
     filledAt = Date.now();
     setTimeout(soon, 400);
   }
-  const seen = new WeakSet(); // password boxes switched to plain text by a "show password" button
-  addEventListener('input', (e) => { const t = e.composedPath()[0]; if (e.isTrusted && t instanceof HTMLInputElement && t.type === 'password') seen.add(t); }, true);
+  addEventListener('input', (e) => { const t = e.composedPath()[0]; if (e.isTrusted && t instanceof HTMLInputElement && t.type === 'password') page.revealed.add(t); }, true);
   addEventListener('keydown', (e) => {
     if (!e.isTrusted) return;
-    gesture = Date.now();
     const t = e.composedPath()[0];
+    if (t instanceof Element && t.closest('sesame-ui')) return;
+    gesture = Date.now();
+    if (e.key === 'Enter') touch();
     if (e.key === 'Enter' && t instanceof HTMLInputElement) capture(t);
   }, true);
   addEventListener('click', (e) => {
     if (!e.isTrusted) return;
-    gesture = Date.now();
     const t = e.composedPath()[0];
+    // A click on our own card is not you typing a login: what follows it is our own sending.
     if (!(t instanceof Element) || t.closest('sesame-ui')) return;
+    gesture = Date.now();
+    touch();
     const b = t.closest('button,input[type=submit],input[type=button],input[type=image],a,[role=button],[onclick],[class*=btn i],[class*=button i]');
-    if (!b) return;
+    if (!b) {
+      // Menus are often plain list items.
+      const text = page.clean(t.textContent);
+      if (text.length < 20 && page.LOGOUT.test(text)) send({ type: 'signed_out', plainly: true });
+      return;
+    }
     const says = page.caption(b).slice(0, 60);
     if (page.LOGOUT.test(says)) return void send({ type: 'signed_out', plainly: true });
     // "To Login Screen" is the way in, even where the device calls it a logout behind the scenes.
